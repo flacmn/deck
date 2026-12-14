@@ -1,3 +1,4 @@
+import contextlib
 import http.client
 import os
 import json
@@ -12,8 +13,14 @@ from piplayer.phone import Pairings, PhoneServer, parse_range, player_name
 
 @pytest.fixture
 def srv(music, tmp_path):
-    s = PhoneServer(Library.scan(str(music), str(tmp_path / "c.json")), Pairings(str(tmp_path / "phones.json")),
-                    port=0, host="127.0.0.1", advertise=False, say=lambda m: None)
+    s = PhoneServer(
+        Library.scan(str(music), str(tmp_path / "c.json")),
+        Pairings(str(tmp_path / "phones.json")),
+        port=0,
+        host="127.0.0.1",
+        advertise=False,
+        say=lambda m: None,
+    )
     s.start()
     yield s
     s.stop()
@@ -41,10 +48,12 @@ def paired(srv):
 
 def test_pairing(srv):
     code = srv.code
-    assert call(srv, "POST", "/phone/pair", {"code": "000000" if code != "000000" else "111111", "device": "x"})[0] == 401
+    assert (
+        call(srv, "POST", "/phone/pair", {"code": "000000" if code != "000000" else "111111", "device": "x"})[0] == 401
+    )
     j = paired(srv)
     assert j["token"] and j["id"] == srv.pairings.player_id() and j["name"] == "Deck"
-    assert srv.code != code                                            # each code pairs one phone
+    assert srv.code != code  # each code pairs one phone
     assert "Test iPhone" in open(srv.pairings.path).read() and j["token"] not in open(srv.pairings.path).read()
 
 
@@ -57,19 +66,20 @@ def test_wrong_codes_make_a_new_one(srv):
 
 def test_wrong_codes_pause_pairing(srv, monkeypatch):
     import piplayer.phone as ph
+
     now = [1000.0]
     monkeypatch.setattr(ph.time, "monotonic", lambda: now[0])
     for _ in range(5):
         call(srv, "POST", "/phone/pair", {"code": "x", "device": "x"})
     st, h, data = call(srv, "POST", "/phone/pair", {"code": srv.code, "device": "x"})
-    assert st == 429 and h["Retry-After"] == "30" and b"try again in 30 s" in data   # even the right code waits
+    assert st == 429 and h["Retry-After"] == "30" and b"try again in 30 s" in data  # even the right code waits
     now[0] += 31
-    for _ in range(5):                                     # the next burst waits twice as long
+    for _ in range(5):  # the next burst waits twice as long
         call(srv, "POST", "/phone/pair", {"code": "x", "device": "x"})
     assert srv.wait() == 60
     now[0] += 61
     paired(srv)
-    assert srv.waits == 0                                  # a phone paired: back to 30 s
+    assert srv.waits == 0  # a phone paired: back to 30 s
 
 
 def test_the_code_is_written_for_the_screen(srv):
@@ -77,7 +87,7 @@ def test_the_code_is_written_for_the_screen(srv):
     code, pid = open(path).read().split()
     assert code == srv.code and int(pid) == os.getpid() and os.stat(path).st_mode & 0o077 == 0
     paired(srv)
-    assert open(path).read().split()[0] == srv.code != code      # the next phone's code
+    assert open(path).read().split()[0] == srv.code != code  # the next phone's code
     srv.stop()
     assert not os.path.exists(path)
     srv.start = lambda: None
@@ -86,14 +96,17 @@ def test_the_code_is_written_for_the_screen(srv):
 def test_albums_gzipped_when_the_phone_takes_it(srv, monkeypatch):
     import gzip
     import piplayer.phone as ph
+
     monkeypatch.setattr(ph, "GZIP_OVER", 10)
     tok = paired(srv)["token"]
     plain = call(srv, "GET", "/phone/albums", token=tok)
     st, h, data = call(srv, "GET", "/phone/albums", token=tok, headers={"Accept-Encoding": "gzip"})
     assert st == 200 and h["Content-Encoding"] == "gzip" and gzip.decompress(data) == plain[2]
     assert "Content-Encoding" not in plain[1]
-    assert "Content-Encoding" not in call(srv, "GET", "/phone/albums", token=tok,
-                                          headers={"Accept-Encoding": "gzip;q=0, br"})[1]
+    assert (
+        "Content-Encoding"
+        not in call(srv, "GET", "/phone/albums", token=tok, headers={"Accept-Encoding": "gzip;q=0, br"})[1]
+    )
     assert ph.accepts_gzip("deflate, gzip;q=0.5") and ph.accepts_gzip("*") and not ph.accepts_gzip("identity")
 
 
@@ -104,13 +117,32 @@ def test_cd_copies_of_24_bit_are_dithered(srv, music, tmp_path):
     import subprocess
     import numpy as np
     from piplayer.phone import Offered
+
     src = tmp_path / "quiet.flac"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=96000:cl=mono", "-t", "1",
-                    "-c:a", "flac", "-sample_fmt", "s32", str(src)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=96000:cl=mono",
+            "-t",
+            "1",
+            "-c:a",
+            "flac",
+            "-sample_fmt",
+            "s32",
+            str(src),
+        ],
+        check=True,
+    )
     out = srv.transcoder.get(Offered("quiet.flac", str(src), src.stat().st_size), "cd")
     pcm = subprocess.run(["ffmpeg", "-v", "error", "-i", out, "-f", "s16le", "-"], capture_output=True).stdout
     x = np.frombuffer(pcm, np.int16)
-    assert len(x) and np.count_nonzero(x) > len(x) // 20         # digital silence comes out as dither noise
+    assert len(x) and np.count_nonzero(x) > len(x) // 20  # digital silence comes out as dither noise
 
 
 def test_nothing_without_a_token(srv):
@@ -126,13 +158,21 @@ def test_albums_follow_the_protocol(srv):
     beatles, nina = albums["The Beatles"], albums["Pastel Blues"]
     assert beatles["dir"] == "The Beatles/White Album" and beatles["artist"] == "The Beatles"
     # disc subfolders kept, in play order, then the cover; the AppleDouble file never offered
-    assert [f["path"] for f in beatles["files"]] == ["CD1/01.flac", "CD1/02.flac", "CD2/01.flac", "CD2/02.flac",
-                                                     "cover.png"]
+    assert [f["path"] for f in beatles["files"]] == [
+        "CD1/01.flac",
+        "CD1/02.flac",
+        "CD2/01.flac",
+        "CD2/02.flac",
+        "cover.png",
+    ]
     assert [f["path"] for f in nina["files"]] == ["01 - Be My Husband.flac", "02 - Nobody Knows You.flac"]
-    assert nina["quality"] == "hires" and nina["tracks"][0] == {"path": "01 - Be My Husband.flac",
-                                                                "title": "Be My Husband", "dur": 201.0}
+    assert nina["quality"] == "hires" and nina["tracks"][0] == {
+        "path": "01 - Be My Husband.flac",
+        "title": "Be My Husband",
+        "dur": 201.0,
+    }
     for a in albums.values():
-        for f in a["files"]:                                            # what the phone's safeRelative accepts
+        for f in a["files"]:  # what the phone's safeRelative accepts
             assert not f["path"].startswith("/") and ".." not in f["path"] and "\\" not in f["path"]
 
 
@@ -207,11 +247,18 @@ def test_parse_range():
 
 def test_an_album_straight_in_the_music_folder(tmp_path):
     from conftest import flac_bytes
+
     root = tmp_path / "loose"
     root.mkdir()
     (root / "01.flac").write_bytes(flac_bytes(tags={"ALBUM": "A/B", "TITLE": "One"}))
-    s = PhoneServer(Library.scan(str(root), str(tmp_path / "c.json")), Pairings(str(tmp_path / "p.json")),
-                    port=0, host="127.0.0.1", advertise=False, say=lambda m: None)
+    s = PhoneServer(
+        Library.scan(str(root), str(tmp_path / "c.json")),
+        Pairings(str(tmp_path / "p.json")),
+        port=0,
+        host="127.0.0.1",
+        advertise=False,
+        say=lambda m: None,
+    )
     try:
         s.start()
         a = json.loads(call(s, "GET", "/phone/albums", token=paired(s)["token"])[2])["albums"][0]
@@ -233,10 +280,18 @@ from piplayer.router import NatPmp, Opener  # noqa: E402
 @pytest.fixture
 def away(music, tmp_path):
     op = Opener(0, "192.168.1.20", gateways=[], natpmp=NatPmp("127.0.0.1", 9, timeout=0.1))
-    s = PhoneServer(Library.scan(str(music), str(tmp_path / "c.json")), Pairings(str(tmp_path / "p" / "phones.json")),
-                    port=0, host="127.0.0.1", advertise=False, say=lambda m: None, away_port=0, opener=op)
+    s = PhoneServer(
+        Library.scan(str(music), str(tmp_path / "c.json")),
+        Pairings(str(tmp_path / "p" / "phones.json")),
+        port=0,
+        host="127.0.0.1",
+        advertise=False,
+        say=lambda m: None,
+        away_port=0,
+        opener=op,
+    )
     s.start()
-    for _ in range(50):                                     # the router check runs in the background
+    for _ in range(50):  # the router check runs in the background
         if op.reach.status != "checking":
             break
         time.sleep(0.1)
@@ -246,7 +301,7 @@ def away(music, tmp_path):
 
 def call_away(srv, method, path, token=None, headers=None, body=None):
     ctx = ssl.create_default_context()
-    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE        # the phone pins the fingerprint instead
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE  # the phone pins the fingerprint instead
     c = http.client.HTTPSConnection("127.0.0.1", srv.away_port, timeout=5, context=ctx)
     h = dict(headers or {})
     if token:
@@ -276,8 +331,9 @@ def test_away_port_is_encrypted_and_pinned(away):
 
 def test_away_port_streams(away, music):
     tok = paired(away)["token"]
-    a = next(a for a in json.loads(call_away(away, "GET", "/phone/albums", token=tok)[2])["albums"]
-             if a["year"] == "1965")
+    a = next(
+        a for a in json.loads(call_away(away, "GET", "/phone/albums", token=tok)[2])["albums"] if a["year"] == "1965"
+    )
     q = urllib.parse.urlencode({"album": a["id"], "path": a["files"][0]["path"]})
     st, h, data, _ = call_away(away, "GET", "/phone/file?" + q, token=tok, headers={"Range": "bytes=0-3"})
     assert st == 206 and data == b"fLaC"
@@ -290,8 +346,16 @@ def test_no_pairing_and_nothing_without_a_token_away(away):
 
 
 def test_the_same_certificate_after_a_restart(away, music, tmp_path):
-    again = PhoneServer(away.lib, Pairings(away.pairings.path), port=0, host="127.0.0.1", advertise=False,
-                        say=lambda m: None, away_port=0, opener=Opener(0, None, gateways=[]))
+    again = PhoneServer(
+        away.lib,
+        Pairings(away.pairings.path),
+        port=0,
+        host="127.0.0.1",
+        advertise=False,
+        say=lambda m: None,
+        away_port=0,
+        opener=Opener(0, None, gateways=[]),
+    )
     try:
         assert again.cert_sha256 == away.cert_sha256
     finally:
@@ -300,8 +364,16 @@ def test_the_same_certificate_after_a_restart(away, music, tmp_path):
 
 
 def test_home_port_is_for_the_home_network():
-    for a in ("192.168.1.5", "10.0.0.2", "172.16.4.4", "100.100.1.1", "127.0.0.1", "fe80::1%en0", "fd00::5",
-              "::ffff:192.168.1.5"):
+    for a in (
+        "192.168.1.5",
+        "10.0.0.2",
+        "172.16.4.4",
+        "100.100.1.1",
+        "127.0.0.1",
+        "fe80::1%en0",
+        "fd00::5",
+        "::ffff:192.168.1.5",
+    ):
         assert on_home_network(a), a
     for a in ("8.8.8.8", "2a00:1450:4009::1", "::ffff:8.8.8.8"):
         assert not on_home_network(a), a
@@ -316,6 +388,7 @@ def test_info_on_the_home_port(srv):
 def said(log, n):
     """The server logs a song after sending it, so give its thread a moment."""
     import time
+
     for _ in range(250):
         if len(log) >= n:
             break
@@ -333,7 +406,7 @@ def test_each_song_sent_is_timed_in_the_log(srv, music):
     call(srv, "GET", url, token=tok)
     call(srv, "GET", url, token=tok, headers={"Range": "bytes=4-9"})
     said(log, 2)
-    whole, ranged = sorted(log, key=lambda line: ", from " in line)    # each logs once sent: either may be first
+    whole, ranged = sorted(log, key=lambda line: ", from " in line)  # each logs once sent: either may be first
     assert whole.startswith(f"phone: home GET {f['path']} original, ") and ", whole, total " in whole
     assert ", from 0.0 MB, 0.0 of " in ranged
     srv.timing = False
@@ -345,39 +418,67 @@ def test_each_song_sent_is_timed_in_the_log(srv, music):
 @pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="needs ffmpeg")
 def test_smaller_copies_for_the_streaming_quality(srv, music):
     import subprocess
+
     tok = paired(srv)["token"]
     log = []
     srv.say = log.append
-    assert json.loads(call(srv, "GET", "/phone/info", token=tok)[2])["formats"] == ["cd", "aac256", "aac128", "aac256-adts", "aac128-adts"]
+    assert json.loads(call(srv, "GET", "/phone/info", token=tok)[2])["formats"] == [
+        "cd",
+        "aac256",
+        "aac128",
+        "aac256-adts",
+        "aac128-adts",
+    ]
     a = next(a for a in json.loads(call(srv, "GET", "/phone/albums", token=tok)[2])["albums"] if a["year"] == "1965")
     f = a["files"][0]
     src = music / a["dir"] / f["path"]
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2:sample_rate=96000",
-                    "-c:a", "flac", "-sample_fmt", "s32", str(src) + ".tmp.flac"], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2:sample_rate=96000",
+            "-c:a",
+            "flac",
+            "-sample_fmt",
+            "s32",
+            str(src) + ".tmp.flac",
+        ],
+        check=True,
+    )
     os.replace(str(src) + ".tmp.flac", src)
     srv.offer = __import__("piplayer.phone", fromlist=["offer"]).offer(
-        Library.scan(str(music), str(music.parent / "c2.json")))
+        Library.scan(str(music), str(music.parent / "c2.json"))
+    )
     a = next(a for a in json.loads(call(srv, "GET", "/phone/albums", token=tok)[2])["albums"] if a["year"] == "1965")
     q = {"album": a["id"], "path": f["path"]}
     for fmt, ctype in (("cd", "audio/flac"), ("aac128", "audio/mp4")):
         url = "/phone/file?" + urllib.parse.urlencode({**q, "format": fmt})
         st, h, data = call(srv, "GET", url, token=tok)
         assert st == 200 and h["Content-Type"] == ctype and 0 < len(data) < src.stat().st_size, fmt
-        st, h, part = call(srv, "GET", url, token=tok, headers={"Range": "bytes=10-"})   # resumable like any file
+        st, h, part = call(srv, "GET", url, token=tok, headers={"Range": "bytes=10-"})  # resumable like any file
         assert st == 206 and part == data[10:] and h["Content-Range"] == f"bytes 10-{len(data) - 1}/{len(data)}"
         out = music.parent / f"out.{'flac' if fmt == 'cd' else 'm4a'}"
         out.write_bytes(data)
-        probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,sample_rate",
-                                "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout.strip()
-        assert probe == ("flac,44100" if fmt == "cd" else "aac,48000"), probe     # hi-res AAC made at 48 kHz
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,sample_rate", "-of", "csv=p=0", str(out)],
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        assert probe == ("flac,44100" if fmt == "cd" else "aac,48000"), probe  # hi-res AAC made at 48 kHz
     assert call(srv, "GET", "/phone/file?" + urllib.parse.urlencode({**q, "format": "mp3"}), token=tok)[0] == 400
     said(log, 4)
-    assert ", sent as made (slot 0.0 s, " in log[0] and ", kept copy, " in log[1]     # made, then the kept copy resumed
+    assert ", sent as made (slot 0.0 s, " in log[0] and ", kept copy, " in log[1]  # made, then the kept copy resumed
 
 
 def test_the_source_and_the_check_go_to_the_phone():
     from piplayer.library import Album, Track
     from piplayer.phone import Offered, album_json
+
     a = Album("A/B", "A", "B", "", "hires", "FLAC 24/96", "", "#000000", 1, tracks=[Track("A/B/01.flac", "One", 1.0)])
     assert "origin" not in album_json("x", a, []) and "verdict" not in album_json("x", a, [])
     a.origin = {"source": "vinyl", "label": "Vinyl", "how": "recorded with flacmn", "date": "2026-10-30"}
@@ -389,14 +490,16 @@ def test_the_source_and_the_check_go_to_the_phone():
 def _slow_ffmpeg(tmp_path, seconds):
     """A stand-in ffmpeg that takes `seconds`, then writes its last argument (the output), and notes each start."""
     exe = tmp_path / "ffmpeg"
-    exe.write_text(f'#!/bin/sh\necho x >> "{tmp_path}/starts"\nsleep {seconds}\n'
-                   'for a; do out="$a"; done\necho made > "$out"\n')
+    exe.write_text(
+        f'#!/bin/sh\necho x >> "{tmp_path}/starts"\nsleep {seconds}\nfor a; do out="$a"; done\necho made > "$out"\n'
+    )
     exe.chmod(0o755)
     return str(exe)
 
 
 def _offered(tmp_path):
     from piplayer.phone import Offered
+
     src = tmp_path / "song.flac"
     src.write_bytes(b"x" * 100)
     return Offered(path="song.flac", full=str(src), size=100)
@@ -407,6 +510,7 @@ def test_a_copy_nobody_waits_for_isnt_made(tmp_path):
     import threading
     import time
     from piplayer.phone import Gone, Transcoder
+
     t = Transcoder(str(tmp_path / "copies"))
     t.ffmpeg = _slow_ffmpeg(tmp_path, 30)
     f = _offered(tmp_path)
@@ -423,21 +527,22 @@ def test_a_copy_nobody_waits_for_isnt_made(tmp_path):
     second = threading.Thread(target=ask, args=("aac256",))
     first.start()
     time.sleep(0.5)
-    second.start()                                    # waits for the one slot
+    second.start()  # waits for the one slot
     time.sleep(0.5)
     assert (tmp_path / "starts").read_text().count("x") == 1
-    gone.set()                                        # the phone moved on
+    gone.set()  # the phone moved on
     first.join(3)
     second.join(3)
     assert not first.is_alive() and not second.is_alive()
     assert sorted(errors) == ["aac128", "aac256"]
-    assert (tmp_path / "starts").read_text().count("x") == 1      # the second never started
-    assert not [p for p in (tmp_path / "copies").iterdir()]       # nothing half-made left
+    assert (tmp_path / "starts").read_text().count("x") == 1  # the second never started
+    assert not [p for p in (tmp_path / "copies").iterdir()]  # nothing half-made left
 
 
 def test_the_phone_closing_stops_the_copy(srv, tmp_path):
     import socket
     import time
+
     srv.transcoder.ffmpeg = _slow_ffmpeg(tmp_path, 30)
     tok = paired(srv)["token"]
     a = json.loads(call(srv, "GET", "/phone/albums", token=tok)[2])["albums"][0]
@@ -449,8 +554,9 @@ def test_the_phone_closing_stops_the_copy(srv, tmp_path):
             break
         time.sleep(0.05)
     assert (tmp_path / "starts").exists()
-    s.close()                                         # skipped to another song
+    s.close()  # skipped to another song
     import subprocess
+
     for _ in range(40):
         if subprocess.run(["pgrep", "-f", str(tmp_path / "ffmpeg")], capture_output=True).returncode != 0:
             break
@@ -461,6 +567,7 @@ def test_the_phone_closing_stops_the_copy(srv, tmp_path):
 def test_the_next_songs_are_converted_ahead_without_holding_up_the_one_asked_for(tmp_path):
     import time
     from piplayer.phone import Offered, Transcoder
+
     t = Transcoder(str(tmp_path / "copies"))
     t.ffmpeg = _slow_ffmpeg(tmp_path, 0.5)
     songs = []
@@ -471,7 +578,7 @@ def test_the_next_songs_are_converted_ahead_without_holding_up_the_one_asked_for
     t.ahead(songs[1:], "aac256")
     time.sleep(0.1)
     start = time.monotonic()
-    t.get(songs[0], "aac256")                     # its own slot: doesn't wait for the songs converted ahead
+    t.get(songs[0], "aac256")  # its own slot: doesn't wait for the songs converted ahead
     assert time.monotonic() - start < 0.9
     for _ in range(100):
         if len(list((tmp_path / "copies").glob("*.m4a"))) == 3:
@@ -479,21 +586,29 @@ def test_the_next_songs_are_converted_ahead_without_holding_up_the_one_asked_for
         time.sleep(0.05)
     assert len(list((tmp_path / "copies").glob("*.m4a"))) == 3
     start = time.monotonic()
-    t.get(songs[2], "aac256")                     # kept: no conversion
+    t.get(songs[2], "aac256")  # kept: no conversion
     assert time.monotonic() - start < 0.2
 
 
-# ---- the audit (2026-11-03): what the phone depends on
+# ---- what the phone depends on
+
 
 def test_a_chunked_body_is_read(srv):
-    """Phones before 2026-10-29 sent the pairing body chunked; it was read as empty (a 401) and its bytes left on the
+    """Older phones sent the pairing body chunked; it was read as empty (a 401) and its bytes left on the
     connection, read as the next request."""
     import socket
+
     body = json.dumps({"code": srv.code, "device": "Old phone"}).encode()
     s = socket.create_connection(("127.0.0.1", srv.port), timeout=5)
-    s.sendall(b"POST /phone/pair HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
-              + f"{len(body) - 5:x}\r\n".encode() + body[:-5] + b"\r\n"
-              + f"{5:x}\r\n".encode() + body[-5:] + b"\r\n0\r\n\r\n")
+    s.sendall(
+        b"POST /phone/pair HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
+        + f"{len(body) - 5:x}\r\n".encode()
+        + body[:-5]
+        + b"\r\n"
+        + f"{5:x}\r\n".encode()
+        + body[-5:]
+        + b"\r\n0\r\n\r\n"
+    )
     r = http.client.HTTPResponse(s)
     r.begin()
     assert r.status == 200 and json.loads(r.read())["token"]
@@ -502,11 +617,12 @@ def test_a_chunked_body_is_read(srv):
 
 def test_a_bad_length_is_refused_not_waited_for(srv):
     import socket
+
     for length in ("-1", "99999999"):
         s = socket.create_connection(("127.0.0.1", srv.port), timeout=5)
         s.sendall(f"POST /phone/pair HTTP/1.1\r\nHost: x\r\nContent-Length: {length}\r\n\r\n{{}}".encode())
         r = http.client.HTTPResponse(s)
-        r.begin()                                     # before: waited for the phone to close the connection
+        r.begin()  # before: waited for the phone to close the connection
         assert r.status in (400, 413), length
         s.close()
 
@@ -521,9 +637,10 @@ def test_a_silent_connection_is_closed(srv):
     """A phone that vanishes (Wi-Fi dropped, mobile data changing cell) without closing used to hold a thread and
     its file for ever."""
     import socket
+
     srv.idle = 0.5
     s = socket.create_connection(("127.0.0.1", srv.port), timeout=5)
-    s.sendall(b"GET /phone/albums HTTP/1.1\r\nHost: x\r\n")    # never finished
+    s.sendall(b"GET /phone/albums HTTP/1.1\r\nHost: x\r\n")  # never finished
     t = time.monotonic()
     assert s.recv(100) == b"" and time.monotonic() - t < 3
     s.close()
@@ -534,6 +651,7 @@ def test_the_away_phone_closing_stops_the_copy(away, tmp_path):
     waiting, so the copy went on being made away from home (the only place the phone asks for AAC)."""
     import socket
     import subprocess
+
     away.transcoder.ffmpeg = _slow_ffmpeg(tmp_path, 30)
     tok = paired(away)["token"]
     a = json.loads(call(away, "GET", "/phone/albums", token=tok)[2])["albums"][0]
@@ -548,11 +666,9 @@ def test_the_away_phone_closing_stops_the_copy(away, tmp_path):
         time.sleep(0.05)
     assert (tmp_path / "starts").exists()
     s.setblocking(False)
-    try:
-        s.unwrap()                                    # close_notify, not waiting for the player's
-    except ssl.SSLWantReadError:
-        pass
-    time.sleep(1)                                     # the phone's side stays open a moment
+    with contextlib.suppress(ssl.SSLWantReadError):
+        s.unwrap()  # close_notify, not waiting for the player's
+    time.sleep(1)  # the phone's side stays open a moment
     alive = subprocess.run(["pgrep", "-f", str(tmp_path / "ffmpeg")], capture_output=True).returncode == 0
     s.close()
     assert not alive
@@ -562,6 +678,7 @@ def test_a_phone_gone_silent_mid_song_lets_go(srv, music):
     """A phone that stops reading mid-song without closing (out of signal) held the thread, blocked writing, for as
     long as the kernel kept retrying; now it's let go after `idle` seconds, and the song logged as cut short."""
     import socket
+
     big = music / "Nina Simone" / "Pastel Blues" / "01 - Be My Husband.flac"
     big.write_bytes(big.read_bytes() + os.urandom(32 << 20))
     srv.replace_library(srv.lib)
@@ -575,7 +692,7 @@ def test_a_phone_gone_silent_mid_song_lets_go(srv, music):
     s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
     s.connect(("127.0.0.1", srv.port))
     s.sendall(f"GET {url} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {tok}\r\n\r\n".encode())
-    s.recv(100)                                       # then nothing more is read
+    s.recv(100)  # then nothing more is read
     for _ in range(100):
         if len(log) >= 2:
             break
@@ -588,19 +705,26 @@ def test_unicode_names_stream(tmp_path):
     """Accents, both Unicode forms and a non-UTF-8 name from an old drive: listed, and served by the name listed."""
     import unicodedata
     from conftest import flac_bytes
+
     root = tmp_path / "m"
     a = root / "Björk" / unicodedata.normalize("NFD", "Homogénic")
     a.mkdir(parents=True)
     (a / "01 – Hunter.flac").write_bytes(flac_bytes(tags={"ARTIST": "Björk", "ALBUM": "Homogenic", "TITLE": "Hunter"}))
-    try:                                              # a Mac's APFS refuses names that aren't UTF-8
+    try:  # a Mac's APFS refuses names that aren't UTF-8
         os.makedirs(os.fsencode(root / "Old") + b"/Caf\xe9")
         with open(os.fsencode(root / "Old") + b"/Caf\xe9/01 Caf\xe9.flac", "wb") as f:
             f.write(flac_bytes(tags={"ALBUM": "Cafe", "TITLE": "One"}))
         expected = 2
     except OSError:
         expected = 1
-    s = PhoneServer(Library.scan(str(root), str(tmp_path / "c.json")), Pairings(str(tmp_path / "p.json")),
-                    port=0, host="127.0.0.1", advertise=False, say=lambda m: None)
+    s = PhoneServer(
+        Library.scan(str(root), str(tmp_path / "c.json")),
+        Pairings(str(tmp_path / "p.json")),
+        port=0,
+        host="127.0.0.1",
+        advertise=False,
+        say=lambda m: None,
+    )
     try:
         s.start()
         tok = paired(s)["token"]
@@ -628,9 +752,10 @@ def test_the_drive_plugged_in_after_start_is_offered(srv, music, tmp_path):
 
 def test_copies_left_half_made_by_a_restart_are_removed(tmp_path):
     from piplayer.phone import Transcoder
+
     d = tmp_path / "copies"
     d.mkdir()
-    (d / ".abc.m4a").write_bytes(b"x" * 1000)        # ffmpeg's output when the service was stopped mid-copy
+    (d / ".abc.m4a").write_bytes(b"x" * 1000)  # ffmpeg's output when the service was stopped mid-copy
     (d / "def.m4a").write_bytes(b"kept")
     Transcoder(str(d))
     assert sorted(p.name for p in d.iterdir()) == ["def.m4a"]
@@ -641,6 +766,7 @@ def test_a_phone_waiting_for_a_copy_being_made_ahead_can_go(tmp_path):
     is let go instead of holding its thread until the copy is made."""
     import threading
     from piplayer.phone import Gone, Transcoder
+
     t = Transcoder(str(tmp_path / "copies"))
     t.ffmpeg = _slow_ffmpeg(tmp_path, 5)
     f = _offered(tmp_path)
@@ -656,10 +782,11 @@ def test_a_refused_pairing_body_isnt_read_as_the_next_request(away):
     """Pairing away was refused before the body was read; the body was then taken for the next request on the
     connection (an answer to a request the phone never sent)."""
     import socket
+
     ctx = ssl.create_default_context()
     ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
     s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", away.away_port), timeout=5))
-    body = b"GET /nowhere HTTP/1.1\r\nHost: x\r\n\r\n"                # a body that reads like a request
+    body = b"GET /nowhere HTTP/1.1\r\nHost: x\r\n\r\n"  # a body that reads like a request
     s.sendall(b"POST /phone/pair HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
     s.sendall(b"GET /phone/info HTTP/1.1\r\nHost: x\r\n\r\n")
     statuses = []
@@ -669,20 +796,38 @@ def test_a_refused_pairing_body_isnt_read_as_the_next_request(away):
         r.read()
         statuses.append(r.status)
     s.close()
-    assert statuses == [403, 401]                     # not the 404 for /nowhere
+    assert statuses == [403, 401]  # not the 404 for /nowhere
 
 
-# ---- copies sent as they're made (2026-11-10: "the streaming seems to go slower when converting to a lower file
-# format than just streaming at original size")
+# ---- copies sent as they're made, not made whole first
+
 
 def _hires_song(music, srv, tok, seconds=3, rate=96000):
     """The 1965 album's first song made a real 24-bit FLAC of `seconds`, and the album as the phone sees it."""
     import subprocess
+
     a = next(a for a in json.loads(call(srv, "GET", "/phone/albums", token=tok)[2])["albums"] if a["year"] == "1965")
     src = music / a["dir"] / a["files"][0]["path"]
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
-                    f"sine=frequency=440:duration={seconds + 1}:sample_rate={rate}", "-af", "atrim=end_sample=" +
-                    str(seconds * rate + 7), "-c:a", "flac", "-sample_fmt", "s32", str(src) + ".tmp.flac"], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=440:duration={seconds + 1}:sample_rate={rate}",
+            "-af",
+            "atrim=end_sample=" + str(seconds * rate + 7),
+            "-c:a",
+            "flac",
+            "-sample_fmt",
+            "s32",
+            str(src) + ".tmp.flac",
+        ],
+        check=True,
+    )
     os.replace(str(src) + ".tmp.flac", src)
     srv.replace_library(Library.scan(str(music), str(music.parent / "c3.json")))
     a = next(a for a in json.loads(call(srv, "GET", "/phone/albums", token=tok)[2])["albums"] if a["year"] == "1965")
@@ -695,6 +840,7 @@ def test_live_copies_are_sent_chunked_with_their_length_first(srv, music, tmp_pa
     length (ffmpeg leaves it 0 on a pipe), the ADTS behind an iTunSMPB tag with the priming and the length. The copy
     is kept, so a Range for the rest is answered from it, byte for byte the same."""
     import subprocess
+
     tok = paired(srv)["token"]
     a, src = _hires_song(music, srv, tok)
     q = {"album": a["id"], "path": a["files"][0]["path"]}
@@ -706,20 +852,26 @@ def test_live_copies_are_sent_chunked_with_their_length_first(srv, music, tmp_pa
         assert "Content-Length" not in h
         out = tmp_path / f"live.{'flac' if fmt == 'cd' else 'aac'}"
         out.write_bytes(data)
-        decoded = len(subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-ac", "1", "-f", "s16le", "-"],
-                                     capture_output=True).stdout) // 2
+        decoded = (
+            len(
+                subprocess.run(
+                    ["ffmpeg", "-v", "error", "-i", str(out), "-ac", "1", "-f", "s16le", "-"], capture_output=True
+                ).stdout
+            )
+            // 2
+        )
         if fmt == "cd":
             v = int.from_bytes(data[18:26], "big")
             assert (v >> 44, v & ((1 << 36) - 1)) == (44100, frames) == (44100, decoded)
         else:
             n = -(-(3 * 96000 + 7) * 48000 // 96000)
             assert data[:3] == b"ID3" and b"iTunSMPB" in data[:200]
-            smpb = data[data.index(b"iTunSMPB") + 9:].split(b"\0")[0].split()
+            smpb = data[data.index(b"iTunSMPB") + 9 :].split(b"\0")[0].split()
             assert (int(smpb[1], 16), int(smpb[3], 16)) == (1024, n)
-            assert decoded == 1024 + n + int(smpb[2], 16)          # priming, the song, padding to a whole packet
+            assert decoded == 1024 + n + int(smpb[2], 16)  # priming, the song, padding to a whole packet
         st, h, part = call(srv, "GET", url, token=tok, headers={"Range": "bytes=10-"})
         assert st == 206 and part == data[10:], fmt
-        st, h, again = call(srv, "GET", url, token=tok)                     # kept: whole, with its length
+        st, h, again = call(srv, "GET", url, token=tok)  # kept: whole, with its length
         assert again == data and h["Content-Length"] == str(len(data))
 
 
@@ -728,6 +880,7 @@ def test_cd_quality_sent_as_made_is_the_copy_made_whole(srv, music, tmp_path):
     """The exact length (apad, atrim) is added after the dither, not in place of it: the audio is the same as the
     copy made whole the old way."""
     import subprocess
+
     tok = paired(srv)["token"]
     a, src = _hires_song(music, srv, tok)
     url = "/phone/file?" + urllib.parse.urlencode({"album": a["id"], "path": a["files"][0]["path"], "format": "cd"})
@@ -748,6 +901,7 @@ def _live_ffmpeg(tmp_path, first: bytes, then: str):
 
 def _flac_album(tmp_path):
     from conftest import flac_bytes
+
     root = tmp_path / "m"
     (root / "A" / "B").mkdir(parents=True)
     (root / "A" / "B" / "01 One.flac").write_bytes(flac_bytes(sr=96000, bps=24, seconds=300, tags={"TITLE": "One"}))
@@ -758,8 +912,15 @@ def test_the_first_bytes_leave_before_the_copy_is_made_and_a_phone_leaving_stops
     import socket
     import subprocess
     from conftest import flac_bytes
-    s = PhoneServer(Library.scan(str(_flac_album(tmp_path)), str(tmp_path / "c.json")),
-                    Pairings(str(tmp_path / "p.json")), port=0, host="127.0.0.1", advertise=False, say=lambda m: None)
+
+    s = PhoneServer(
+        Library.scan(str(_flac_album(tmp_path)), str(tmp_path / "c.json")),
+        Pairings(str(tmp_path / "p.json")),
+        port=0,
+        host="127.0.0.1",
+        advertise=False,
+        say=lambda m: None,
+    )
     s.transcoder.ffmpeg = _live_ffmpeg(tmp_path, flac_bytes(sr=44100, seconds=0) + b"\xff\xf8" * 5000, "sleep 30")
     s.start()
     try:
@@ -772,11 +933,11 @@ def test_the_first_bytes_leave_before_the_copy_is_made_and_a_phone_leaving_stops
         got = b""
         while b"fLaC" not in got:
             got += c.recv(65536)
-        assert time.monotonic() - t < 3                               # not after ffmpeg's 30 s
-        head = got[got.index(b"fLaC"):]
+        assert time.monotonic() - t < 3  # not after ffmpeg's 30 s
+        head = got[got.index(b"fLaC") :]
         v = int.from_bytes(head[18:26], "big")
-        assert v & ((1 << 36) - 1) == 300 * 44100                     # its length put in, from the source's
-        c.close()                                                     # the phone skipped to another song
+        assert v & ((1 << 36) - 1) == 300 * 44100  # its length put in, from the source's
+        c.close()  # the phone skipped to another song
         for _ in range(60):
             if subprocess.run(["pgrep", "-f", str(tmp_path / "ffmpeg")], capture_output=True).returncode != 0:
                 break
@@ -786,7 +947,7 @@ def test_the_first_bytes_leave_before_the_copy_is_made_and_a_phone_leaving_stops
             if not list((tmp_path / "transcoded").iterdir()):
                 break
             time.sleep(0.05)
-        assert not list((tmp_path / "transcoded").iterdir())         # nothing kept, nothing half-made left
+        assert not list((tmp_path / "transcoded").iterdir())  # nothing kept, nothing half-made left
     finally:
         s.stop()
 
@@ -794,10 +955,18 @@ def test_the_first_bytes_leave_before_the_copy_is_made_and_a_phone_leaving_stops
 def test_a_copy_that_fails_part_way_is_cut_off_not_ended(tmp_path):
     """Without the last chunk the phone knows the copy is incomplete (it would otherwise keep half a song)."""
     from conftest import flac_bytes
-    s = PhoneServer(Library.scan(str(_flac_album(tmp_path)), str(tmp_path / "c.json")),
-                    Pairings(str(tmp_path / "p.json")), port=0, host="127.0.0.1", advertise=False, say=lambda m: None)
-    s.transcoder.ffmpeg = _live_ffmpeg(tmp_path, flac_bytes(sr=44100, seconds=0) + b"\0" * 1000,
-                                       "echo broken >&2; exit 1")
+
+    s = PhoneServer(
+        Library.scan(str(_flac_album(tmp_path)), str(tmp_path / "c.json")),
+        Pairings(str(tmp_path / "p.json")),
+        port=0,
+        host="127.0.0.1",
+        advertise=False,
+        say=lambda m: None,
+    )
+    s.transcoder.ffmpeg = _live_ffmpeg(
+        tmp_path, flac_bytes(sr=44100, seconds=0) + b"\0" * 1000, "echo broken >&2; exit 1"
+    )
     s.start()
     try:
         tok = paired(s)["token"]
@@ -813,8 +982,15 @@ def test_a_copy_that_fails_part_way_is_cut_off_not_ended(tmp_path):
 def test_two_phones_share_one_live_copy(tmp_path):
     import threading
     from conftest import flac_bytes
-    s = PhoneServer(Library.scan(str(_flac_album(tmp_path)), str(tmp_path / "c.json")),
-                    Pairings(str(tmp_path / "p.json")), port=0, host="127.0.0.1", advertise=False, say=lambda m: None)
+
+    s = PhoneServer(
+        Library.scan(str(_flac_album(tmp_path)), str(tmp_path / "c.json")),
+        Pairings(str(tmp_path / "p.json")),
+        port=0,
+        host="127.0.0.1",
+        advertise=False,
+        say=lambda m: None,
+    )
     s.transcoder.ffmpeg = _live_ffmpeg(tmp_path, flac_bytes(sr=44100, seconds=0) + b"\x01" * 100000, "sleep 1")
     s.start()
     try:
@@ -836,12 +1012,13 @@ def test_two_phones_share_one_live_copy(tmp_path):
 
 def test_the_gapless_tag_and_the_flac_length():
     from piplayer.phone import flac_with_length, id3_smpb, out_frames
+
     tag = id3_smpb(1000)
     assert tag[:3] == b"ID3" and len(tag) == 10 + sum(b << (7 * (3 - i)) for i, b in enumerate(tag[6:10]))
-    smpb = tag[tag.index(b"iTunSMPB") + 9:].split()
+    smpb = tag[tag.index(b"iTunSMPB") + 9 :].split()
     assert [int(x, 16) for x in smpb[1:4]] == [1024, 2048 - 1024 - 1000, 1000]
     head = bytearray(42)
-    head[18:26] = ((44100 << 44) | (1 << 40) | 0).to_bytes(8, "big")       # rate, channels, bits kept
+    head[18:26] = ((44100 << 44) | (1 << 40) | 0).to_bytes(8, "big")  # rate, channels, bits kept
     v = int.from_bytes(flac_with_length(bytes(head), 13230000)[18:26], "big")
     assert (v >> 44, (v >> 36) & 0xFF, v & ((1 << 36) - 1)) == (44100, 16, 13230000)
     assert out_frames(2880007, 96000, 44100) == 1323004 and out_frames(100, 44100, 44100) == 100
@@ -851,18 +1028,25 @@ def test_one_pairing_for_streaming_and_room_tuning(music, tmp_path):
     """The room service reads the phone link's pairings file, and /phone/info says where it is."""
     from piplayer import config
     from piplayer.room.service import RoomService
-    s = PhoneServer(Library.scan(str(music), str(tmp_path / "c.json")), Pairings(str(tmp_path / "phones.json")),
-                    port=0, host="127.0.0.1", advertise=False, say=lambda m: None, room_port=8791)
+
+    s = PhoneServer(
+        Library.scan(str(music), str(tmp_path / "c.json")),
+        Pairings(str(tmp_path / "phones.json")),
+        port=0,
+        host="127.0.0.1",
+        advertise=False,
+        say=lambda m: None,
+        room_port=8791,
+    )
     s.start()
     try:
         tok = paired(s)["token"]
         assert json.loads(call(s, "GET", "/phone/info", token=tok)[2])["room"] == {"port": 8791}
         room = RoomService(dict(config.DEFAULTS["room"], pairings=s.pairings.path), simulated=True, advertise=False)
-        assert room.pairings.device_for(tok)                       # the same token opens room tuning
+        assert room.pairings.device_for(tok)  # the same token opens room tuning
         assert room.pairings.player_id() == s.pairings.player_id()
     finally:
         s.stop()
-
 
 
 def test_info_without_room_tuning(srv):
@@ -870,16 +1054,22 @@ def test_info_without_room_tuning(srv):
     assert "room" not in json.loads(call(srv, "GET", "/phone/info", token=tok)[2])
 
 
-
 def test_name_from_config(music, tmp_path):
-    """The deck shows on the phone by its name in config.toml (owner, 2026-11-10), "flacmn deck" when unset."""
+    """The deck shows on the phone by its name in config.toml, "flacmn deck" when unset."""
     assert player_name(None) == player_name("  ") == "Deck"
     assert config.DEFAULTS["name"] == "Deck"
     toml = tmp_path / "config.toml"
     toml.write_text('name = "Sam\'s flacmn deck pro"\n')
     cfg = config.load(str(toml))
-    s = PhoneServer(Library.scan(str(music), str(tmp_path / "c.json")), Pairings(str(tmp_path / "phones.json")),
-                    port=0, host="127.0.0.1", advertise=False, say=lambda m: None, name=cfg["name"])
+    s = PhoneServer(
+        Library.scan(str(music), str(tmp_path / "c.json")),
+        Pairings(str(tmp_path / "phones.json")),
+        port=0,
+        host="127.0.0.1",
+        advertise=False,
+        say=lambda m: None,
+        name=cfg["name"],
+    )
     s.start()
     try:
         j = paired(s)
@@ -890,12 +1080,10 @@ def test_name_from_config(music, tmp_path):
         s.stop()
 
 
-
 def _paired_as(srv, device):
     st, _, data = call(srv, "POST", "/phone/pair", {"code": srv.code, "device": device})
     assert st == 200
     return json.loads(data)["token"]
-
 
 
 def test_a_lost_phone_is_unpaired_from_another(srv):
@@ -903,13 +1091,12 @@ def test_a_lost_phone_is_unpaired_from_another(srv):
     st, _, data = call(srv, "GET", "/phone/phones", token=mine)
     phones = json.loads(data)["phones"]
     assert st == 200 and {p["device"]: p["you"] for p in phones} == {"Sam's iPhone": True, "Old iPhone": False}
-    assert all(len(p["id"]) == 12 and lost not in json.dumps(p) for p in phones)          # never a token
+    assert all(len(p["id"]) == 12 and lost not in json.dumps(p) for p in phones)  # never a token
     old = next(p["id"] for p in phones if p["device"] == "Old iPhone")
     assert call(srv, "DELETE", f"/phone/phones?id={old}", token=mine)[0] == 200
-    assert call(srv, "GET", "/phone/albums", token=lost)[0] == 401                      # its token stops at once
+    assert call(srv, "GET", "/phone/albums", token=lost)[0] == 401  # its token stops at once
     assert call(srv, "GET", "/phone/albums", token=mine)[0] == 200
     assert call(srv, "DELETE", "/phone/phones?id=nothing12345", token=mine)[0] == 404
-
 
 
 def test_a_phone_forgetting_the_player_unpairs_itself(srv):
@@ -919,9 +1106,9 @@ def test_a_phone_forgetting_the_player_unpairs_itself(srv):
     assert srv.pairings.phones() == []
 
 
-
 def test_unpair_from_the_command_line(tmp_path, capsys):
     from piplayer.phone import main
+
     toml = tmp_path / "config.toml"
     toml.write_text(f'[phone]\npairings = "{tmp_path / "phones.json"}"\n')
     p = Pairings(str(tmp_path / "phones.json"))
@@ -932,53 +1119,85 @@ def test_unpair_from_the_command_line(tmp_path, capsys):
     assert "Unpaired" in capsys.readouterr().out and p.phones() == []
 
 
-
 def test_streamed_plays_count_on_the_player(srv, tmp_path):
     from piplayer.phonesync import PhonePlays
     from piplayer.plays import Plays
+
     srv.plays = PhonePlays(str(tmp_path / "phone-plays.json"))
     tok = _paired_as(srv, "Sam's iPhone")
     albums = json.loads(call(srv, "GET", "/phone/albums", token=tok)[2])["albums"]
     a = albums[0]
     song = {"dir": a["dir"], "path": a["tracks"][0]["path"], "at": 1792000000}
-    st, _, data = call(srv, "POST", "/phone/plays", {"plays": [song, song, {"dir": "No/Such", "path": "x", "at": 1}]},
-                       token=tok)
+    st, _, data = call(
+        srv, "POST", "/phone/plays", {"plays": [song, song, {"dir": "No/Such", "path": "x", "at": 1}]}, token=tok
+    )
     assert st == 200 and json.loads(data) == {"added": 1}
     assert json.loads(call(srv, "POST", "/phone/plays", {"plays": [song]}, token=tok)[2]) == {"added": 0}
-    deck = Plays(None, str(tmp_path / "phone-plays.json"))                # the deck's Most listened counts it
+    deck = Plays(None, str(tmp_path / "phone-plays.json"))  # the deck's Most listened counts it
     assert deck.most_played(srv.lib) is not None
     assert call(srv, "POST", "/phone/plays", {"plays": [song]})[0] == 401
-
 
 
 def test_playlists_both_ways(srv):
     tok = _paired_as(srv, "Sam's iPhone")
     a = json.loads(call(srv, "GET", "/phone/albums", token=tok)[2])["albums"][0]
     t = [{"dir": a["dir"], "path": a["tracks"][0]["path"]}]
-    st, _, data = call(srv, "PUT", "/phone/playlists", {"playlists": [{"name": "Late night", "updated": 100, "tracks": t}]},
-                       token=tok)
+    st, _, data = call(
+        srv, "PUT", "/phone/playlists", {"playlists": [{"name": "Late night", "updated": 100, "tracks": t}]}, token=tok
+    )
     pl = json.loads(data)["playlists"]
     assert st == 200 and len(pl) == 1 and pl[0]["name"] == "Late night" and pl[0]["id"]
     pid = pl[0]["id"]
-    out = json.loads(call(srv, "PUT", "/phone/playlists",                      # an older edit doesn't win
-                          {"playlists": [{"id": pid, "name": "Old", "updated": 50, "tracks": []}]}, token=tok)[2])
+    out = json.loads(
+        call(
+            srv,
+            "PUT",
+            "/phone/playlists",  # an older edit doesn't win
+            {"playlists": [{"id": pid, "name": "Old", "updated": 50, "tracks": []}]},
+            token=tok,
+        )[2]
+    )
     assert out["playlists"][0]["name"] == "Late night"
-    out = json.loads(call(srv, "PUT", "/phone/playlists",
-                          {"playlists": [{"id": pid, "name": "Later", "updated": 200, "tracks": t * 2}]}, token=tok)[2])
+    out = json.loads(
+        call(
+            srv,
+            "PUT",
+            "/phone/playlists",
+            {"playlists": [{"id": pid, "name": "Later", "updated": 200, "tracks": t * 2}]},
+            token=tok,
+        )[2]
+    )
     assert out["playlists"][0]["name"] == "Later" and len(out["playlists"][0]["tracks"]) == 2
     assert json.loads(call(srv, "GET", "/phone/playlists", token=tok)[2])["playlists"] == out["playlists"]
-    out = json.loads(call(srv, "PUT", "/phone/playlists",
-                          {"playlists": [{"id": pid, "deleted": True, "updated": 300}]}, token=tok)[2])
+    out = json.loads(
+        call(srv, "PUT", "/phone/playlists", {"playlists": [{"id": pid, "deleted": True, "updated": 300}]}, token=tok)[
+            2
+        ]
+    )
     assert out["playlists"] == []
-    out = json.loads(call(srv, "PUT", "/phone/playlists",                      # a phone that hadn't heard
-                          {"playlists": [{"id": pid, "name": "Later", "updated": 200, "tracks": t}]}, token=tok)[2])
+    out = json.loads(
+        call(
+            srv,
+            "PUT",
+            "/phone/playlists",  # a phone that hadn't heard
+            {"playlists": [{"id": pid, "name": "Later", "updated": 200, "tracks": t}]},
+            token=tok,
+        )[2]
+    )
     assert out["playlists"] == []
-
 
 
 def test_a_server_says_what_it_is(music, tmp_path):
-    s = PhoneServer(Library.scan(str(music), str(tmp_path / "c.json")), Pairings(str(tmp_path / "phones.json")),
-                    port=0, host="127.0.0.1", advertise=False, say=lambda m: None, name="Sam's Mac mini", kind="server")
+    s = PhoneServer(
+        Library.scan(str(music), str(tmp_path / "c.json")),
+        Pairings(str(tmp_path / "phones.json")),
+        port=0,
+        host="127.0.0.1",
+        advertise=False,
+        say=lambda m: None,
+        name="Sam's Mac mini",
+        kind="server",
+    )
     s.start()
     try:
         info = json.loads(call(s, "GET", "/phone/info", token=paired(s)["token"])[2])
@@ -987,37 +1206,37 @@ def test_a_server_says_what_it_is(music, tmp_path):
         s.stop()
 
 
-
 def test_a_deck_says_deck(srv):
     assert json.loads(call(srv, "GET", "/phone/info", token=paired(srv)["token"])[2])["kind"] == "deck"
 
 
-
 def test_tailscale_is_offered_as_a_way_in(away, monkeypatch):
     import piplayer.phone as phone
+
     monkeypatch.setattr(phone, "tailnet_addresses", lambda: ["deck.tail1234.ts.net", "100.101.102.103"])
     info = json.loads(call(away, "GET", "/phone/info", token=paired(away)["token"])[2])
     assert info["away"]["tailnet"] == ["deck.tail1234.ts.net", "100.101.102.103"] and info["away"]["port"]
 
 
-
 def test_tailnet_addresses_read_from_tailscale(monkeypatch, tmp_path):
     import piplayer.phone as phone
+
     exe = tmp_path / "tailscale"
-    exe.write_text('#!/bin/sh\necho \'{"Self": {"DNSName": "mini.tail1.ts.net.", '
-                   '"TailscaleIPs": ["100.64.1.2", "fd7a:115c::1"]}}\'\n')
+    exe.write_text(
+        '#!/bin/sh\necho \'{"Self": {"DNSName": "mini.tail1.ts.net.", '
+        '"TailscaleIPs": ["100.64.1.2", "fd7a:115c::1"]}}\'\n'
+    )
     exe.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setattr(phone, "_TAILNET", (-1e9, []))
     assert phone.tailnet_addresses() == ["mini.tail1.ts.net", "100.64.1.2"]
 
 
-
 def test_the_certificate_without_openssl(tmp_path, monkeypatch):
     pytest.importorskip("cryptography")
     import piplayer.router as router
+
     monkeypatch.setattr(router.shutil, "which", lambda name: None)
     crt, key = router.make_certificate(str(tmp_path))
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(crt, key)                           # a working pair
-
+    ctx.load_cert_chain(crt, key)  # a working pair

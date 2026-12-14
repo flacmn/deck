@@ -7,6 +7,7 @@ position to position; optionally (rt60) a diffuse reverberant tail that decays i
 of it is in the bass, as in a real room), an unknown start (the phone starts recording before the sweep) and the
 phone's clock running a little off the Pi's.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -23,7 +24,7 @@ NFFT = 1 << 17
 @dataclass
 class Mode:
     freq: float
-    gain: float                   # dB above the rest, at an average position
+    gain: float  # dB above the rest, at an average position
     q: float
 
 
@@ -33,10 +34,7 @@ DEFAULT_MODES = [Mode(42.0, 10.0, 6.0), Mode(67.0, 7.0, 8.0), Mode(110.0, 6.0, 5
 def _rbj(kind: str, f0: float, q: float, rate: int):
     w0 = 2 * np.pi * f0 / rate
     c, alpha = np.cos(w0), np.sin(w0) / (2 * q)
-    if kind == "hp":
-        b = [(1 + c) / 2, -(1 + c), (1 + c) / 2]
-    else:
-        b = [(1 - c) / 2, 1 - c, (1 - c) / 2]
+    b = [(1 + c) / 2, -(1 + c), (1 + c) / 2] if kind == "hp" else [(1 - c) / 2, 1 - c, (1 - c) / 2]
     a = [1 + alpha, -2 * c, 1 - alpha]
     return np.array(b) / a[0], np.array(a) / a[0]
 
@@ -47,26 +45,27 @@ class SimRoom:
     positions: int = 5
     rate: int = RATE
     seed: int = 1
-    spread: float = 1.5                    # dB each mode's height varies by, position to position
+    spread: float = 1.5  # dB each mode's height varies by, position to position
     only_at: dict = field(default_factory=dict)  # {position: Mode}: a peak that shows at that position only
-    noise: float = -70.0                   # the room's quiet, dBFS RMS (pink)
-    distortion: float = 0.03               # the 2nd harmonic at 3 % of the sweep's level, the 3rd at 1.5 %
-    drift_ppm: tuple = (50.0, 100.0)       # the phone's clock against the Pi's (either way)
-    lead: tuple = (0.2, 1.0)               # seconds the phone records before the sound arrives
-    tail: float = 1.2                      # seconds it records after the sweep ends
-    rt60: tuple | None = None              # (100-250 Hz, above) seconds: a reverberant tail decaying in that time
-    reverb_db: float = -18.0               # the tail's level at its start, against the direct sound's peak
-    reflection: tuple | None = None        # (gain, delay s) at every position, instead of random ones
+    noise: float = -70.0  # the room's quiet, dBFS RMS (pink)
+    distortion: float = 0.03  # the 2nd harmonic at 3 % of the sweep's level, the 3rd at 1.5 %
+    drift_ppm: tuple = (50.0, 100.0)  # the phone's clock against the Pi's (either way)
+    lead: tuple = (0.2, 1.0)  # seconds the phone records before the sound arrives
+    tail: float = 1.2  # seconds it records after the sweep ends
+    rt60: tuple | None = None  # (100-250 Hz, above) seconds: a reverberant tail decaying in that time
+    reverb_db: float = -18.0  # the tail's level at its start, against the direct sound's peak
+    reflection: tuple | None = None  # (gain, delay s) at every position, instead of random ones
 
     def __post_init__(self):
         rng = np.random.default_rng(self.seed)
-        self._gains = [[m.gain + rng.uniform(-self.spread, self.spread) for m in self.modes]
-                       for _ in range(self.positions)]
+        self._gains = [
+            [m.gain + rng.uniform(-self.spread, self.spread) for m in self.modes] for _ in range(self.positions)
+        ]
         self._refl = [(rng.uniform(0.15, 0.25), rng.uniform(0.004, 0.009)) for _ in range(self.positions)]
         if self.reflection is not None:
             self._refl = [tuple(self.reflection)] * self.positions
         self._rng = np.random.default_rng(self.seed + 1000)
-        self.last_lead, self.last_drift = 0, 0.0         # of the latest recording, for tests
+        self.last_lead, self.last_drift = 0, 0.0  # of the latest recording, for tests
 
     def filters(self, position: int) -> list:
         """The room's peaks at a position, as boosts (0-based position)."""
@@ -91,7 +90,7 @@ class SimRoom:
 
     def ir(self, position: int) -> np.ndarray:
         H = self.response(position, np.fft.rfftfreq(NFFT, 1 / self.rate))
-        h = np.fft.irfft(H, NFFT)[:int(IR_SECONDS * self.rate)]
+        h = np.fft.irfft(H, NFFT)[: int(IR_SECONDS * self.rate)]
         if self.rt60:
             h = h + self._reverb(position, len(h), float(np.abs(h).max()))
         n = int(0.1 * self.rate)
@@ -113,8 +112,10 @@ class SimRoom:
             X *= ((f >= 100) & (f < 250)) * 0.5 if lo_band else (f >= 250)
             out += np.fft.irfft(X, n)
         out[:start] = 0
-        out[start:start + 48] *= np.linspace(0, 1, 48)
-        scale = peak * 10 ** (self.reverb_db / 20) / max(np.abs(out[start:start + int(0.01 * self.rate)]).max(), 1e-12)
+        out[start : start + 48] *= np.linspace(0, 1, 48)
+        scale = (
+            peak * 10 ** (self.reverb_db / 20) / max(np.abs(out[start : start + int(0.01 * self.rate)]).max(), 1e-12)
+        )
         return out * scale
 
     def pink(self, n: int, db: float) -> np.ndarray:
@@ -123,7 +124,7 @@ class SimRoom:
         X = (self._rng.standard_normal(len(f)) + 1j * self._rng.standard_normal(len(f))) / np.sqrt(np.maximum(f, 10.0))
         X[f < 5] = 0
         x = np.fft.irfft(X, n)
-        return x * (10 ** (db / 20) / max(np.sqrt(np.mean(x ** 2)), 1e-30))
+        return x * (10 ** (db / 20) / max(np.sqrt(np.mean(x**2)), 1e-30))
 
     def quiet(self, seconds: float = 3.0, noise: float | None = None) -> np.ndarray:
         return self.pink(int(seconds * self.rate), self.noise if noise is None else noise)
@@ -133,14 +134,14 @@ class SimRoom:
         x = np.asarray(sweep, float)
         a = max(np.abs(x).max(), 1e-12)
         if self.distortion:
-            u = x / a                      # Chebyshev polynomials: pure 2nd and 3rd harmonics of a sine at full level
-            x = x + self.distortion * a * ((2 * u ** 2 - 1) + 0.5 * (4 * u ** 3 - 3 * u))
+            u = x / a  # Chebyshev polynomials: pure 2nd and 3rd harmonics of a sine at full level
+            x = x + self.distortion * a * ((2 * u**2 - 1) + 0.5 * (4 * u**3 - 3 * u))
         h = self.ir(position)
         n = len(x) + len(h) - 1
         m = 1 << (n - 1).bit_length()
         y = np.fft.irfft(np.fft.rfft(x, m) * np.fft.rfft(h, m), m)[:n]
         lead = self.last_lead = int(self._rng.uniform(*self.lead) * self.rate)
-        y = np.concatenate([np.zeros(lead), y])[:lead + len(x) + int(self.tail * self.rate)]
+        y = np.concatenate([np.zeros(lead), y])[: lead + len(x) + int(self.tail * self.rate)]
         # the phone's clock: it takes its samples at rate·(1 + e) by the Pi's clock
         e = self.last_drift = self._rng.uniform(*self.drift_ppm) * 1e-6 * self._rng.choice([-1, 1])
         t = np.arange(int(len(y) * (1 + e))) / (1 + e)

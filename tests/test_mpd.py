@@ -1,4 +1,5 @@
 """MpdPlayer against a tiny fake MPD that speaks enough of the protocol: the real MPD isn't needed to test the client."""
+
 import socket
 import threading
 import time
@@ -36,8 +37,14 @@ class FakeMPD:
     def reply(self, cmd, args):
         self.log.append((cmd, args))
         if cmd == "status":
-            return {"state": self.state, "volume": self.volume, "elapsed": f"{self.elapsed:.3f}",
-                    "duration": "200.000", "song": self.pos, "playlistlength": len(self.playlist)}
+            return {
+                "state": self.state,
+                "volume": self.volume,
+                "elapsed": f"{self.elapsed:.3f}",
+                "duration": "200.000",
+                "song": self.pos,
+                "playlistlength": len(self.playlist),
+            }
         if cmd == "playlistinfo":
             return [{"file": f, "Pos": i} for i, f in enumerate(self.playlist)]
         if cmd == "currentsong":
@@ -81,14 +88,14 @@ class FakeMPD:
         f = conn.makefile("rwb")
         f.write(b"OK MPD 0.23.5\n")
         f.flush()
-        in_list, results, failed = None, [], None
+        in_list = None
         for raw in f:
             line = raw.decode().strip()
             parts = line.split(" ", 1)
             cmd = parts[0]
             args = [a.strip('"') for a in parts[1].split('" "')] if len(parts) > 1 else []
             if cmd == "command_list_ok_begin":
-                in_list, failed = [], None
+                in_list = []
                 continue
             if cmd == "command_list_end":
                 for n, (c, a) in enumerate(in_list):
@@ -145,7 +152,7 @@ def test_play_album_seek_volume_pause(setup):
     settle(p)
     assert p.status == "playing" and (p.album, p.track) == (1, 1)
     p.seek_by(10)
-    p.seek_by(10)                                       # two quick turns become one seek
+    p.seek_by(10)  # two quick turns become one seek
     settle(p)
     assert [c for c, _ in fake.log].count("seekcur") == 1 and fake.elapsed == pytest.approx(20, abs=0.5)
     p.volume_by(4)
@@ -162,7 +169,7 @@ def test_unknown_song_reports_instead_of_crashing(setup):
     fake.known.discard(lib.albums[0].tracks[2].path)
     p.play_album(0, 0)
     assert p.status == "Song not found" and p.connected
-    settle(p)                                           # the connection still works afterwards
+    settle(p)  # the connection still works afterwards
     assert p.connected
 
 
@@ -171,16 +178,17 @@ def test_offline_falls_back_and_recovers(music, tmp_path):
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]
-    s.close()                                           # nothing listens here
+    s.close()  # nothing listens here
     assert type(make_player("auto", lib, "127.0.0.1", port)).__name__ == "SimPlayer"
     p = MpdPlayer(lib, "127.0.0.1", port)
     p.poll()
     assert not p.connected and p.status == "Player offline"
-    p.play_album(0, 0)                                  # harmless while offline
+    p.play_album(0, 0)  # harmless while offline
 
 
 def test_shuffle_adds_the_album_in_a_random_order_and_the_knob_skips_in_mpds_order(setup):
     import random
+
     lib, fake, p = setup
     random.seed(7)
     al = next(i for i, a in enumerate(lib.albums) if len(a.tracks) > 2)
@@ -192,6 +200,6 @@ def test_shuffle_adds_the_album_in_a_random_order_and_the_knob_skips_in_mpds_ord
     p.next()
     settle(p)
     assert fake.pos == 1 and paths[p.track] == fake.playlist[1]
-    p.previous()                                         # early in the song: the one before in MPD's queue
+    p.previous()  # early in the song: the one before in MPD's queue
     settle(p)
     assert fake.pos == 0

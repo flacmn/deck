@@ -1,5 +1,5 @@
 """Room tuning, the network side: a small server on the home network that flacmn on the phone talks to while it
-measures the room ("Tune your room"). The plan is spcmn/plans/room-tuning.md.
+measures the room ("Tune your room").
 
     POST /room/pair    {"code", "device"} -> {"token"}         the 6-digit code shown by the player; 401 when wrong
     POST /room/session {"positions"?, "room"?, "phone"?: {"model", "source"}, "repeat"?}
@@ -44,24 +44,24 @@ off, CamillaDSP stopped) and plays straight to it at no more than the knob's vol
 `camilladsp --check` and switches MPD to the loopback and CamillaDSP; off puts MPD straight back on the DAC.
 Run by deploy/piplayer-room.service.
 """
+
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
 import re
 import secrets
 import socket
-import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.parse
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Callable, Optional
+from collections.abc import Callable
 
 import numpy as np
 
@@ -76,15 +76,15 @@ from .sim import SimRoom
 SERVICE = "_flacmn-player._tcp.local."
 WRONG_CODES = 5
 MIN_POSITIONS = 3
-MAX_BODY = 32 << 20               # a 12 s recording at 48 kHz, 24-bit, is under 2 MB
+MAX_BODY = 32 << 20  # a 12 s recording at 48 kHz, 24-bit, is under 2 MB
 QUIET_SECONDS = 3.0
-LEAD = 0.3                        # seconds of silence the player plays before the sweep
-TAIL = 1.2                        # and after it, for the room's echo
-DISPLAY = measure.GRID[::2]       # 24 points an octave
-LEVEL_SECONDS = 2.0               # the level check's short sweep
-LEVEL_GOOD = 25.0                 # dB over the quiet in the bass the level check wants (MIN_SNR_DB is the refusal)
-LEVEL_PEAK = -1.0                 # dBFS: a recording peaking above this may have overloaded the phone's microphone
-REPEAT_LIMIT = 1.5                # dB: the first spot measured twice may differ by this much in the bass (90th pct.)
+LEAD = 0.3  # seconds of silence the player plays before the sweep
+TAIL = 1.2  # and after it, for the room's echo
+DISPLAY = measure.GRID[::2]  # 24 points an octave
+LEVEL_SECONDS = 2.0  # the level check's short sweep
+LEVEL_GOOD = 25.0  # dB over the quiet in the bass the level check wants (MIN_SNR_DB is the refusal)
+LEVEL_PEAK = -1.0  # dBFS: a recording peaking above this may have overloaded the phone's microphone
+REPEAT_LIMIT = 1.5  # dB: the first spot measured twice may differ by this much in the bass (90th pct.)
 
 
 class Refused(Exception):
@@ -102,14 +102,19 @@ def lan_addresses() -> list:
     """This player's IPv4 addresses on its networks (not loopback)."""
     try:
         import ifaddr
-        out = [ip.ip for a in ifaddr.get_adapters() for ip in a.ips
-               if isinstance(ip.ip, str) and not ip.ip.startswith(("127.", "169.254."))]
+
+        out = [
+            ip.ip
+            for a in ifaddr.get_adapters()
+            for ip in a.ips
+            if isinstance(ip.ip, str) and not ip.ip.startswith(("127.", "169.254."))
+        ]
     except Exception:
         out = []
     if not out:
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-                s.connect(("192.0.2.1", 9))                 # no packet is sent: this only picks the outgoing address
+                s.connect(("192.0.2.1", 9))  # no packet is sent: this only picks the outgoing address
                 out = [s.getsockname()[0]]
         except OSError:
             out = []
@@ -147,29 +152,37 @@ class Pairings:
             return data["id"]
 
     def phones(self) -> list:
-        return [{"device": p.get("device", "A phone"), "paired": p.get("paired", 0)} for p in self._read().get("phones", [])]
+        return [
+            {"device": p.get("device", "A phone"), "paired": p.get("paired", 0)} for p in self._read().get("phones", [])
+        ]
 
     def add(self, device: str) -> str:
         token = secrets.token_urlsafe(24)
         with self._lock:
             data = self._read()
             data.setdefault("id", secrets.token_hex(8))
-            phones = [p for p in data.get("phones", []) if p.get("device") != device]     # pairing again replaces it
+            phones = [p for p in data.get("phones", []) if p.get("device") != device]  # pairing again replaces it
             phones.append({"device": device, "token_hash": _hash(token), "paired": time.time()})
             data["phones"] = phones
             self._write(data)
         return token
 
-    def device_for(self, token: str) -> Optional[str]:
+    def device_for(self, token: str) -> str | None:
         if not token:
             return None
         h = _hash(token)
-        return next((p.get("device", "A phone") for p in self._read().get("phones", [])
-                     if secrets.compare_digest(p.get("token_hash", ""), h)), None)
+        return next(
+            (
+                p.get("device", "A phone")
+                for p in self._read().get("phones", [])
+                if secrets.compare_digest(p.get("token_hash", ""), h)
+            ),
+            None,
+        )
 
 
 def _hash(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()       # only a hash is kept on disk
+    return hashlib.sha256(token.encode()).hexdigest()  # only a hash is kept on disk
 
 
 @dataclass
@@ -177,19 +190,19 @@ class Session:
     device: str
     positions: int
     sweep: measure.Sweep
-    quiet: Optional[np.ndarray] = None
-    noise: Optional[float] = None
-    measured: list = field(default_factory=list)     # [measure.Measurement], one a position
-    playing: Optional[int] = None                    # the position just played, waiting for its recording
-    fit: Optional[Fit] = None
-    sim_recording: Optional[np.ndarray] = None       # simulated: what the phone would have recorded
-    room: Optional[dict] = None                      # the room's size if given: {"length", "width", "height"} in m
-    report: Optional[dict] = None
-    phone: Optional[dict] = None                     # {"model", "source"}: which phone and microphone source measured
-    repeat: bool = False                             # the first spot is measured twice, to check the hold
-    repeated: bool = False                           # ... and the second time agreed
-    kind: str = "sweep"                              # what was just played: sweep, repeat, level or after
-    after: Optional[measure.Measurement] = None      # the seat measured again with the cuts in the sweep
+    quiet: np.ndarray | None = None
+    noise: float | None = None
+    measured: list = field(default_factory=list)  # [measure.Measurement], one a position
+    playing: int | None = None  # the position just played, waiting for its recording
+    fit: Fit | None = None
+    sim_recording: np.ndarray | None = None  # simulated: what the phone would have recorded
+    room: dict | None = None  # the room's size if given: {"length", "width", "height"} in m
+    report: dict | None = None
+    phone: dict | None = None  # {"model", "source"}: which phone and microphone source measured
+    repeat: bool = False  # the first spot is measured twice, to check the hold
+    repeated: bool = False  # ... and the second time agreed
+    kind: str = "sweep"  # what was just played: sweep, repeat, level or after
+    after: measure.Measurement | None = None  # the seat measured again with the cuts in the sweep
 
 
 def aplay(dev: str) -> Callable:
@@ -199,6 +212,7 @@ def aplay(dev: str) -> Callable:
 
     def play(signal: np.ndarray, rate: int):
         _aplay(signal, rate, alsa_device(dev, plug=True))
+
     return play
 
 
@@ -214,32 +228,45 @@ def _through(signal: np.ndarray, filters: list, rate: int) -> np.ndarray:
     for p in filters:
         b, a = p.coeffs(rate)
         h *= biquad_response(b, a, f, rate)
-    return np.fft.irfft(np.fft.rfft(signal, m) * h, m)[:len(signal)]
+    return np.fft.irfft(np.fft.rfft(signal, m) * h, m)[: len(signal)]
 
 
 class RoomService:
     """The server, its pairing code and the sessions. `play(signal, rate)` plays a sweep (with its silences) and
     returns when it has ended; `apply(path)` and `off()` switch the correction on and off and return a message."""
 
-    def __init__(self, cfg: dict, pairings: Optional[Pairings] = None, simulated: bool = False,
-                 play: Optional[Callable] = None, apply: Optional[Callable] = None, off: Optional[Callable] = None,
-                 events: Optional[Callable[[dict], None]] = None, advertise: bool = True, host: str = "0.0.0.0",
-                 port: Optional[int] = None, room: Optional[SimRoom] = None,
-                 state: Optional[Callable[[], dict]] = None, forget: Optional[Callable[[], None]] = None):
+    def __init__(
+        self,
+        cfg: dict,
+        pairings: Pairings | None = None,
+        simulated: bool = False,
+        play: Callable | None = None,
+        apply: Callable | None = None,
+        off: Callable | None = None,
+        events: Callable[[dict], None] | None = None,
+        advertise: bool = True,
+        host: str = "0.0.0.0",
+        port: int | None = None,
+        room: SimRoom | None = None,
+        state: Callable[[], dict] | None = None,
+        forget: Callable[[], None] | None = None,
+    ):
         self.cfg = cfg
         self.pairings = pairings or Pairings(cfg["pairings"])
         self.simulated = simulated
         self.sim = room or (SimRoom(positions=int(cfg["positions"])) if simulated else None)
-        self.played: list = []                 # simulated: what was "played", for tests
-        self.applied: list = []                # simulated: each apply's config path, None for off
+        self.played: list = []  # simulated: what was "played", for tests
+        self.applied: list = []  # simulated: each apply's config path, None for off
         self._play = play or (self._sim_play if simulated else aplay(cfg["device"]))
-        self._apply = apply or (self._sim_apply if simulated else None)      # (config path, number of cuts) -> message
+        self._apply = apply or (self._sim_apply if simulated else None)  # (config path, number of cuts) -> message
         self._off = off or (self._sim_off if simulated else None)
-        self._state = state or self._sim_state             # () -> {"on", "saved"}: the deck's switch, as it is now
-        self._forget = forget or self._sim_forget          # the switch's saved correction forgotten
+        self._state = state or self._sim_state  # () -> {"on", "saved"}: the deck's switch, as it is now
+        self._forget = forget or self._sim_forget  # the switch's saved correction forgotten
         self._sim = {"on": False, "saved": False}
-        self.kept_path = os.path.expanduser(cfg.get("kept") or os.path.join(
-            os.path.dirname(os.path.expanduser(cfg["camilladsp_config"])) or ".", "room-result.json"))
+        self.kept_path = os.path.expanduser(
+            cfg.get("kept")
+            or os.path.join(os.path.dirname(os.path.expanduser(cfg["camilladsp_config"])) or ".", "room-result.json")
+        )
         self.events = events or (lambda e: None)
         self.advertise = advertise
         self.host = host
@@ -247,13 +274,13 @@ class RoomService:
         self.name = (cfg.get("name") or f"Deck on {socket.gethostname().split('.')[0]}")[:60]
         self.code = ""
         self.wrong = 0
-        self.sessions: dict = {}               # device -> Session
-        self.ab: dict = {}                     # device -> the corrected side of its blind A/B
+        self.sessions: dict = {}  # device -> Session
+        self.ab: dict = {}  # device -> the corrected side of its blind A/B
         self._sweeps: dict = {}
-        self._server: Optional[ThreadingHTTPServer] = None
+        self._server: ThreadingHTTPServer | None = None
         self._zc = None
         self._lock = threading.Lock()
-        self._play_lock = threading.Lock()     # one sweep at a time, whoever asks
+        self._play_lock = threading.Lock()  # one sweep at a time, whoever asks
 
     # ---- running ---------------------------------------------------------------------------------------------------
     def new_code(self) -> str:
@@ -276,14 +303,20 @@ class RoomService:
     def _register(self) -> None:
         try:
             from zeroconf import ServiceInfo, Zeroconf
+
             addrs = ["127.0.0.1"] if self.host.startswith("127.") else lan_addresses()
             pid = self.pairings.player_id()
-            info = ServiceInfo(SERVICE, f"{self.name.replace('.', ' ')}.{SERVICE}",
-                               addresses=[socket.inet_aton(a) for a in addrs], port=self.port,
-                               properties={"id": pid, "name": self.name}, server=f"flacmn-player-{pid}.local.")
+            info = ServiceInfo(
+                SERVICE,
+                f"{self.name.replace('.', ' ')}.{SERVICE}",
+                addresses=[socket.inet_aton(a) for a in addrs],
+                port=self.port,
+                properties={"id": pid, "name": self.name},
+                server=f"flacmn-player-{pid}.local.",
+            )
             self._zc = Zeroconf()
             self._zc.register_service(info, allow_name_change=True)
-        except Exception as exc:                          # the phone can still be pointed at the address by hand
+        except Exception as exc:  # the phone can still be pointed at the address by hand
             self._zc = None
             self.events({"event": "error", "message": f"Bonjour failed: {exc}"})
 
@@ -293,7 +326,7 @@ class RoomService:
                 try:
                     self._zc.unregister_all_services()
                     self._zc.close()
-                except Exception:
+                except Exception:  # shutting down: the record may already be gone
                     pass
                 self._zc = None
             if self._server is not None:
@@ -303,14 +336,21 @@ class RoomService:
 
     def status(self) -> dict:
         """For the player's screen: the code to show, and how far each phone has got."""
-        return {"running": self._server is not None, "name": self.name, "code": self.code, "port": self.port,
-                "simulated": self.simulated, "addresses": lan_addresses(), "phones": self.pairings.phones(),
-                "sessions": {d: {"measured": len(s.measured), "of": s.positions} for d, s in self.sessions.items()}}
+        return {
+            "running": self._server is not None,
+            "name": self.name,
+            "code": self.code,
+            "port": self.port,
+            "simulated": self.simulated,
+            "addresses": lan_addresses(),
+            "phones": self.pairings.phones(),
+            "sessions": {d: {"measured": len(s.measured), "of": s.positions} for d, s in self.sessions.items()},
+        }
 
     # ---- the simulated room ----------------------------------------------------------------------------------------
     def _sim_play(self, signal: np.ndarray, rate: int):
         self.played.append(len(signal) / rate)
-        delay = float(self.cfg.get("sim_delay", 0.0))     # 0: answer at once; the real thing takes the sweep's length
+        delay = float(self.cfg.get("sim_delay", 0.0))  # 0: answer at once; the real thing takes the sweep's length
         if delay:
             time.sleep(delay)
 
@@ -346,7 +386,7 @@ class RoomService:
             raise Refused(401, "Wrong pairing code")
         device = str(body.get("device") or "A phone")[:80]
         token = self.pairings.add(device)
-        self.new_code()                                    # each code pairs one phone
+        self.new_code()  # each code pairs one phone
         self.events({"event": "paired", "device": device})
         return {"token": token}
 
@@ -371,14 +411,22 @@ class RoomService:
         phone = body.get("phone") if isinstance(body.get("phone"), dict) else None
         if phone:
             phone = {k: str(phone[k])[:80] for k in ("model", "source") if phone.get(k)}
-        self.sessions[device] = Session(device, n, sw, room=room or None, phone=phone or None,
-                                        repeat=bool(body.get("repeat")))
+        self.sessions[device] = Session(
+            device, n, sw, room=room or None, phone=phone or None, repeat=bool(body.get("repeat"))
+        )
         self.events({"event": "session", "device": device, "positions": n, **({"phone": phone} if phone else {})})
-        return {"positions": n, "rate": sw.rate, "channels": 1, "quiet_seconds": QUIET_SECONDS,
-                "sweep": {"seconds": sw.seconds, "f1": sw.f1, "f2": sw.f2, "level_db": sw.level},
-                "play_seconds": round(LEAD + sw.seconds + TAIL, 2), "band": list(measure.BAND),
-                "level_seconds": round(LEAD + LEVEL_SECONDS + TAIL, 2), "repeat": bool(body.get("repeat")),
-                "simulated": self.simulated}
+        return {
+            "positions": n,
+            "rate": sw.rate,
+            "channels": 1,
+            "quiet_seconds": QUIET_SECONDS,
+            "sweep": {"seconds": sw.seconds, "f1": sw.f1, "f2": sw.f2, "level_db": sw.level},
+            "play_seconds": round(LEAD + sw.seconds + TAIL, 2),
+            "band": list(measure.BAND),
+            "level_seconds": round(LEAD + LEVEL_SECONDS + TAIL, 2),
+            "repeat": bool(body.get("repeat")),
+            "simulated": self.simulated,
+        }
 
     def _current(self, device: str) -> Session:
         s = self.sessions.get(device)
@@ -446,8 +494,11 @@ class RoomService:
             return {"kind": "quiet", "noise_db": round(s.noise, 1)}
         if kind not in ("sweep", "level", "after"):
             raise Refused(400, "kind is quiet, level, sweep or after.")
-        if s.playing is None or (kind == "sweep") != (s.kind in ("sweep", "repeat")) or \
-                (kind != "sweep" and kind != s.kind):
+        if (
+            s.playing is None
+            or (kind == "sweep") != (s.kind in ("sweep", "repeat"))
+            or (kind != "sweep" and kind != s.kind)
+        ):
             raise Refused(409, "Play the sweep first.")
         if kind == "level":
             s.playing = None
@@ -463,8 +514,11 @@ class RoomService:
         if kind == "after":
             s.playing, s.after = None, m
             seat = s.measured[0]
-            return {"kind": "after", "snr_db": round(m.snr, 1), "flatness": {
-                "before": round(flatness(seat.decide), 2), "after": round(flatness(m.decide), 2)}}
+            return {
+                "kind": "after",
+                "snr_db": round(m.snr, 1),
+                "flatness": {"before": round(flatness(seat.decide), 2), "after": round(flatness(m.decide), 2)},
+            }
         if s.kind == "repeat":
             s.playing = None
             return self._repeat(device, s, m)
@@ -483,12 +537,13 @@ class RoomService:
         if peak > LEVEL_PEAK:
             verdict, msg = "down", f"Too loud for the microphone: peaks at {peak:.1f} dBFS. Turn the Deck down."
         elif snr < LEVEL_GOOD:
-            verdict, msg = "up", (f"Too quiet: {snr:.0f} dB over the room in the bass, {LEVEL_GOOD:.0f} dB needed. "
-                                  "Turn the Deck up.")
+            verdict, msg = (
+                "up",
+                (f"Too quiet: {snr:.0f} dB over the room in the bass, {LEVEL_GOOD:.0f} dB needed. Turn the Deck up."),
+            )
         else:
             verdict, msg = "good", f"Level good: {snr:.0f} dB over the room in the bass."
-        return {"kind": "level", "verdict": verdict, "snr_db": round(snr, 1), "peak_db": round(peak, 1),
-                "message": msg}
+        return {"kind": "level", "verdict": verdict, "snr_db": round(snr, 1), "peak_db": round(peak, 1), "message": msg}
 
     def _repeat(self, device: str, s: Session, m: measure.Measurement) -> dict:
         """The first spot measured again: the two curves (each at its own level) in the bass, from the phone's low
@@ -501,12 +556,20 @@ class RoomService:
         self.events({"event": "repeat", "device": device, "diff_db": round(d, 2), "ok": d <= REPEAT_LIMIT})
         if d > REPEAT_LIMIT:
             s.measured, s.repeated = [], False
-            raise Refused(422, f"The first spot differs by {d:.1f} dB in the bass between two sweeps "
-                               f"({REPEAT_LIMIT:.1f} dB allowed). Hold the phone still, or rest it on something, "
-                               "and measure the first spot again.")
+            raise Refused(
+                422,
+                f"The first spot differs by {d:.1f} dB in the bass between two sweeps "
+                f"({REPEAT_LIMIT:.1f} dB allowed). Hold the phone still, or rest it on something, "
+                "and measure the first spot again.",
+            )
         s.repeated = True
-        return {"kind": "sweep", "position": 1, "of": s.positions, "snr_db": round(m.snr, 1),
-                "repeat": {"diff_db": round(d, 2), "ok": True}}
+        return {
+            "kind": "sweep",
+            "position": 1,
+            "of": s.positions,
+            "snr_db": round(m.snr, 1),
+            "repeat": {"diff_db": round(d, 2), "ok": True},
+        }
 
     def result(self, device: str) -> dict:
         s = self._current(device)
@@ -525,18 +588,34 @@ class RoomService:
 
         def rnd(a):
             return [round(float(v), 2) for v in a]
+
         measured_after = None
-        if s.after is not None:                    # the seat before and with the cuts, each at its own level
+        if s.after is not None:  # the seat before and with the cuts, each at its own level
             seat, aft = s.measured[0].display, s.after.display
-            measured_after = {"before": rnd((seat - measure.level(seat))[idx]),
-                              "after": rnd((aft - measure.level(aft))[idx]),
-                              "flatness": {"before": round(flatness(s.measured[0].decide), 2),
-                                           "after": round(flatness(s.after.decide), 2)}}
-        return {"measured_after": measured_after,"positions": len(s.measured), "of": s.positions, "complete": len(s.measured) >= s.positions,
-                "band": list(measure.BAND), "freqs": [round(float(f), 1) for f in DISPLAY],
-                "before": rnd(before), "after": rnd(before + cut), "cut": rnd(cut),
-                "each": [{"before": rnd(e), "after": rnd(e + cut)} for e in each],
-                **r.as_dict(), "report": s.report, "phone": s.phone, "simulated": self.simulated}
+            measured_after = {
+                "before": rnd((seat - measure.level(seat))[idx]),
+                "after": rnd((aft - measure.level(aft))[idx]),
+                "flatness": {
+                    "before": round(flatness(s.measured[0].decide), 2),
+                    "after": round(flatness(s.after.decide), 2),
+                },
+            }
+        return {
+            "measured_after": measured_after,
+            "positions": len(s.measured),
+            "of": s.positions,
+            "complete": len(s.measured) >= s.positions,
+            "band": list(measure.BAND),
+            "freqs": [round(float(f), 1) for f in DISPLAY],
+            "before": rnd(before),
+            "after": rnd(before + cut),
+            "cut": rnd(cut),
+            "each": [{"before": rnd(e), "after": rnd(e + cut)} for e in each],
+            **r.as_dict(),
+            "report": s.report,
+            "phone": s.phone,
+            "simulated": self.simulated,
+        }
 
     def report(self, device: str) -> dict:
         return self.result(device)["report"]
@@ -551,10 +630,15 @@ class RoomService:
         except ChainError as exc:
             if not self.simulated:
                 raise Refused(503, str(exc))
-            playback = "hw:CARD=DACPro"                    # simulated: no sound card to look for
-        path = camilla.write_config(cfg["camilladsp_config"], s.fit.filters, playback=playback,
-                                    capture=cfg["camilladsp_capture"], samplerate=int(cfg["samplerate"]),
-                                    version=int(cfg["camilladsp_version"]))
+            playback = "hw:CARD=DACPro"  # simulated: no sound card to look for
+        path = camilla.write_config(
+            cfg["camilladsp_config"],
+            s.fit.filters,
+            playback=playback,
+            capture=cfg["camilladsp_capture"],
+            samplerate=int(cfg["samplerate"]),
+            version=int(cfg["camilladsp_version"]),
+        )
         if self._apply is None:
             msg, on = "Saved. Switching on needs a newer Deck build.", False
         else:
@@ -575,7 +659,7 @@ class RoomService:
             json.dump({"measured": time.time(), "result": result}, f)
         os.replace(tmp, self.kept_path)
 
-    def _kept(self) -> Optional[dict]:
+    def _kept(self) -> dict | None:
         try:
             with open(self.kept_path, encoding="utf-8") as f:
                 data = json.load(f)
@@ -603,8 +687,13 @@ class RoomService:
         kept = self._kept()
         result = kept["result"] if kept else None
         filters = result.get("filters", []) if result else self._config_filters()
-        return {"saved": True, "on": bool(st.get("on")), "measured": kept.get("measured") if kept else None,
-                "filters": filters, "result": result}
+        return {
+            "saved": True,
+            "on": bool(st.get("on")),
+            "measured": kept.get("measured") if kept else None,
+            "filters": filters,
+            "result": result,
+        }
 
     def on(self, device: str) -> dict:
         if not self._state().get("saved"):
@@ -625,13 +714,10 @@ class RoomService:
             self._forget()
         except ChainError as exc:
             raise Refused(503, f"Switch-off failed: {exc}")
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.remove(self.kept_path)
-        except FileNotFoundError:
-            pass
         self.events({"event": "removed", "device": device})
-        return {"saved": False, "on": False,
-                "message": "Room correction removed: bit-perfect"}
+        return {"saved": False, "on": False, "message": "Room correction removed: bit-perfect"}
 
     def off(self, device: str) -> dict:
         try:
@@ -664,7 +750,7 @@ class RoomService:
     def ab_play(self, device: str, body: dict) -> dict:
         side, corrected = self._ab_side(device, body)
         (self.on if side == corrected else self.off)(device)
-        return {"side": side}                      # nothing more: the answer would give it away
+        return {"side": side}  # nothing more: the answer would give it away
 
     def ab_pick(self, device: str, body: dict) -> dict:
         side, corrected = self._ab_side(device, body)
@@ -672,9 +758,14 @@ class RoomService:
         (self.on if kept else self.off)(device)
         del self.ab[device]
         self.events({"event": "ab-picked", "device": device, "kept": kept})
-        return {"picked": side, "corrected": corrected, "kept": kept,
-                "message": "You picked the corrected sound: correction on." if kept else
-                           "You picked the sound without the cuts: correction off. Switch it on from Home any time."}
+        return {
+            "picked": side,
+            "corrected": corrected,
+            "kept": kept,
+            "message": "You picked the corrected sound: correction on."
+            if kept
+            else "You picked the sound without the cuts: correction off. Switch it on from Home any time.",
+        }
 
     def sim_recording(self, device: str, kind: str) -> bytes:
         if self.sim is None:
@@ -764,7 +855,7 @@ def handler(svc: RoomService):
                 raise Refused(404, "Not found.")
             except Refused as r:
                 self.send(r.code, {"detail": r.detail})
-            except Exception as exc:                          # say so, rather than drop the connection
+            except Exception as exc:  # say so, rather than drop the connection
                 self.send(500, {"detail": f"Something went wrong on the Deck: {exc}"})
 
         def do_GET(self):
@@ -772,24 +863,33 @@ def handler(svc: RoomService):
 
         def do_POST(self):
             self.route("POST")
+
     return H
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="piplayer.room.service", description="Room tuning: the service the phone talks to.")
+    ap = argparse.ArgumentParser(
+        prog="piplayer.room.service", description="Room tuning: the service the phone talks to."
+    )
     ap.add_argument("--config")
-    ap.add_argument("--simulated", action="store_true",
-                    help="a simulated room: nothing is played, and the phone can fetch what it would have recorded")
+    ap.add_argument(
+        "--simulated",
+        action="store_true",
+        help="a simulated room: nothing is played, and the phone can fetch what it would have recorded",
+    )
     ap.add_argument("--host", default="0.0.0.0", help="address to listen on (default: every network)")
     ap.add_argument("--port", type=int, help="port (default: room.port, 8791)")
     ap.add_argument("--no-bonjour", action="store_true", help="don't advertise over Bonjour")
-    ap.add_argument("--sim-reverb", metavar="BASS,MID",
-                    help="simulated room: give it a reverberant tail decaying in these seconds (e.g. 0.7,0.45) and a "
-                         "6 ms echo at every position, so the room report has something to find")
+    ap.add_argument(
+        "--sim-reverb",
+        metavar="BASS,MID",
+        help="simulated room: give it a reverberant tail decaying in these seconds (e.g. 0.7,0.45) and a "
+        "6 ms echo at every position, so the room report has something to find",
+    )
     a = ap.parse_args(argv)
     full = config.load(a.config)
     cfg = dict(full["room"])
-    if not cfg.get("pairings"):                    # one pairing for streaming and room tuning: the phone link's file
+    if not cfg.get("pairings"):  # one pairing for streaming and room tuning: the phone link's file
         cfg["pairings"] = full["phone"]["pairings"]
     simulated = a.simulated or bool(cfg.get("simulated")) or os.environ.get("PIPLAYER_ROOM_SIM") == "1"
 
@@ -798,23 +898,32 @@ def main(argv=None):
             print(f"piplayer.room: pairing code {e['code']}", flush=True)
         else:
             print("piplayer.room: " + " ".join(f"{k}={v}" for k, v in e.items()), flush=True)
+
     room = None
     if simulated and a.sim_reverb:
         from .sim import SimRoom
+
         bass, mid = (float(v) for v in a.sim_reverb.split(","))
         room = SimRoom(positions=int(cfg["positions"]), rt60=(bass, mid), reflection=(0.35, 0.006))
     hooks = {}
     if not simulated:
         chain = Chain(cfg, cfg["state"], mpd=Mpd(full["mpd"]["host"], int(full["mpd"]["port"])))
-        hooks = {"play": chain.play_sweep, "apply": chain.switch_on, "off": chain.switch_off,
-                 "state": lambda: {"on": chain.on, "saved": chain.saved()}, "forget": chain.forget}
-        if msg := chain.restore():                 # after a reboot CamillaDSP starts idle: put the path back
+        hooks = {
+            "play": chain.play_sweep,
+            "apply": chain.switch_on,
+            "off": chain.switch_off,
+            "state": lambda: {"on": chain.on, "saved": chain.saved()},
+            "forget": chain.forget,
+        }
+        if msg := chain.restore():  # after a reboot CamillaDSP starts idle: put the path back
             print(f"piplayer.room: {msg}", flush=True)
-    svc = RoomService(cfg, simulated=simulated, events=log, advertise=not a.no_bonjour, host=a.host, port=a.port,
-                      room=room, **hooks)
+    svc = RoomService(
+        cfg, simulated=simulated, events=log, advertise=not a.no_bonjour, host=a.host, port=a.port, room=room, **hooks
+    )
     st = svc.start()
-    print(f"piplayer.room: {st['name']} on {a.host}:{st['port']}" + (" (simulated room)" if simulated else ""),
-          flush=True)
+    print(
+        f"piplayer.room: {st['name']} on {a.host}:{st['port']}" + (" (simulated room)" if simulated else ""), flush=True
+    )
     try:
         while True:
             time.sleep(3600)

@@ -1,7 +1,6 @@
-"""flacmn's streaming server on an always-on computer (owner, 2026-11-26: "allow streaming from a user's always on
-machine"; the deck's software is open for anyone). The same service as a deck's (phone.py), without the deck's
+"""flacmn's streaming server on an always-on computer. The same service as a deck's (phone.py), without the deck's
 screen, MPD or room tuning: a Mac mini, a Linux box, a NAS or a Windows PC that stays on serves its music folder to
-flacmn on the phone, at home and away from home. docs/server.md is the owner's guide.
+flacmn on the phone, at home and away from home. docs/server.md is the guide.
 
     python -m piplayer.server --music ~/Music                 run it here and now (prints the pairing code)
     python -m piplayer.server install --music ~/Music         start it at every log-in, and now
@@ -13,6 +12,7 @@ flacmn on the phone, at home and away from home. docs/server.md is the owner's g
 Linux (`loginctl enable-linger` keeps it running logged out) and a Task Scheduler task at log-on on Windows. It runs
 as the person who installs it, so it reads the music folder as they do.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -24,7 +24,7 @@ import sys
 from . import config
 from . import phone
 
-LABEL = "studio.specmn.flacmn-server"           # the launchd label / systemd unit / scheduled task's name
+LABEL = "studio.specmn.flacmn-server"  # the launchd label / systemd unit / scheduled task's name
 UNIT = "flacmn-server"
 
 
@@ -116,8 +116,10 @@ def install(cmd: list[str], platform: str = sys.platform, home: str | None = Non
         with open(path, "w") as f:
             f.write(launchd_plist(cmd))
         run(["launchctl", "load", "-w", path])
-        return (f"Installed: it starts at every log-in and keeps the Mac from sleeping while it runs ({path}). "
-                f"For it to run with nobody logged in, turn on automatic log-in for this account.")
+        return (
+            f"Installed: it starts at every log-in and keeps the Mac from sleeping while it runs ({path}). "
+            f"For it to run with nobody logged in, turn on automatic log-in for this account."
+        )
     if platform.startswith("linux"):
         path = os.path.join(home, ".config", "systemd", "user", f"{UNIT}.service")
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -126,14 +128,18 @@ def install(cmd: list[str], platform: str = sys.platform, home: str | None = Non
         run(["systemctl", "--user", "daemon-reload"])
         run(["systemctl", "--user", "enable", "--now", f"{UNIT}.service"])
         linger = run(["loginctl", "enable-linger"], check=False)
-        note = "" if linger.returncode == 0 else " To keep it running when you log out: sudo loginctl enable-linger $USER."
+        note = (
+            "" if linger.returncode == 0 else " To keep it running when you log out: sudo loginctl enable-linger $USER."
+        )
         return f"Installed as a systemd user service ({path}); journalctl --user -u {UNIT} shows its log.{note}"
     if platform == "win32":
         line = subprocess.list2cmdline(cmd)
         run(["schtasks", "/Create", "/F", "/TN", UNIT, "/SC", "ONLOGON", "/RL", "LIMITED", "/TR", line])
         run(["schtasks", "/Run", "/TN", UNIT], check=False)
-        return (f"Installed as the scheduled task \"{UNIT}\": it starts when you log on. Set the PC never to sleep "
-                f"while plugged in (Settings > System > Power), and allow Python through Windows Firewall when asked.")
+        return (
+            f'Installed as the scheduled task "{UNIT}": it starts when you log on. Set the PC never to sleep '
+            f"while plugged in (Settings > System > Power), and allow Python through Windows Firewall when asked."
+        )
     raise SystemExit(f"Don't know how to install on {platform}: run python -m piplayer.server from a start-up script.")
 
 
@@ -160,8 +166,9 @@ def uninstall(platform: str = sys.platform, home: str | None = None, run=_run) -
 
 
 def pairing_code(pairings: str | None = None) -> str | None:
-    path = os.path.join(os.path.dirname(os.path.expanduser(pairings or config.DEFAULTS["phone"]["pairings"])),
-                        phone.CODE_FILE)
+    path = os.path.join(
+        os.path.dirname(os.path.expanduser(pairings or config.DEFAULTS["phone"]["pairings"])), phone.CODE_FILE
+    )
     try:
         with open(path) as f:
             return f.read().split()[0]

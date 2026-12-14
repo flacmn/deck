@@ -19,10 +19,10 @@ phone does without being told, and counts the plays as its own.
             "index": n, "title", "artist", "album_title", "elapsed", "duration", "volume" (null: no volume control),
             "queue": [{"album": id or null, "path": p or null}, ...] (MPD's queue, as the phone names songs)}
 """
+
 from __future__ import annotations
 
 import threading
-
 
 
 def mpd_uri(path: str, drive_uri: str = "", received_uri: str = "received") -> str:
@@ -35,7 +35,8 @@ def library_path(uri: str, drive_uri: str = "", received_uri: str = "received") 
     """An MPD URI -> the track's path in the library."""
     return uri
 
-PREVIOUS_RESTARTS = 3.0   # seconds into a song past which Previous starts it again, as on the phone and the knobs
+
+PREVIOUS_RESTARTS = 3.0  # seconds into a song past which Previous starts it again, as on the phone and the knobs
 
 
 class RemoteError(Exception):
@@ -55,6 +56,7 @@ class Remote:
     def _run(self, fn):
         """fn(client) on a fresh connection to MPD: one at a time, closed after, so nothing is kept between requests."""
         from mpd import CommandError, MPDClient
+
         c = MPDClient()
         c.timeout = 3
         with self._lock:
@@ -77,7 +79,7 @@ class Remote:
                 try:
                     c.close()
                     c.disconnect()
-                except Exception:
+                except Exception:  # the connection may already be dead; it is being dropped either way
                     pass
 
     # -- what's playing
@@ -85,24 +87,34 @@ class Remote:
     def _state(self, c) -> dict:
         st, song = c.status(), c.currentsong()
         vol = int(st.get("volume", -1))
-        out = {"state": st.get("state", "stop"), "album": None, "path": None, "index": int(st.get("song", 0) or 0),
-               "title": song.get("title", ""), "artist": song.get("artist", ""), "album_title": song.get("album", ""),
-               "elapsed": round(float(st.get("elapsed", 0) or 0), 2),
-               "duration": round(float(st.get("duration", 0) or song.get("duration", 0) or 0), 2),
-               "volume": vol if vol >= 0 else None}
+        out = {
+            "state": st.get("state", "stop"),
+            "album": None,
+            "path": None,
+            "index": int(st.get("song", 0) or 0),
+            "title": song.get("title", ""),
+            "artist": song.get("artist", ""),
+            "album_title": song.get("album", ""),
+            "elapsed": round(float(st.get("elapsed", 0) or 0), 2),
+            "duration": round(float(st.get("duration", 0) or song.get("duration", 0) or 0), 2),
+            "volume": vol if vol >= 0 else None,
+        }
         hit = self._song(song.get("file", ""))
         if hit:
             a, t, aid, path = hit
             out.update(title=t.title, artist=a.artist, album_title=a.title, path=path, album=aid)
             if not out["duration"]:
                 out["duration"] = round(t.dur, 2)
-        out["queue"] = [{"album": h[2], "path": h[3]} if (h := self._song(e.get("file", ""))) else
-                        {"album": None, "path": None} for e in c.playlistinfo()]
+        out["queue"] = [
+            {"album": h[2], "path": h[3]} if (h := self._song(e.get("file", ""))) else {"album": None, "path": None}
+            for e in c.playlistinfo()
+        ]
         return out
 
     def _song(self, uri: str):
         """An MPD URI -> (album, track, the album's id as offered or None, the song's path inside the album), or None."""
         from .phone import _shown, album_id
+
         lib = self.srv.lib
         hit = lib.by_uri.get(library_path(uri, self.drive_uri, self.received_uri) or "")
         if not hit:
@@ -110,7 +122,12 @@ class Remote:
         a, t = lib.albums[hit[0]], lib.albums[hit[0]].tracks[hit[1]]
         aid = album_id(a)
         top = "" if a.dir == "." else a.dir + "/"
-        return a, t, aid if aid in self.srv.offer else None, _shown(t.path[len(top):] if t.path.startswith(top) else t.path)
+        return (
+            a,
+            t,
+            aid if aid in self.srv.offer else None,
+            _shown(t.path[len(top) :] if t.path.startswith(top) else t.path),
+        )
 
     def _uri(self, aid: str, path: str) -> str:
         """A song as the phone names it (the album's id, its path inside the album) -> its MPD URI; RemoteError 404."""
@@ -119,8 +136,9 @@ class Remote:
             a = got[0]
             top = "" if a.dir == "." else a.dir + "/"
             from .phone import _shown
+
             for t in a.tracks:
-                if _shown(t.path[len(top):] if t.path.startswith(top) else t.path) == path:
+                if _shown(t.path[len(top) :] if t.path.startswith(top) else t.path) == path:
                     return mpd_uri(t.path, self.drive_uri, self.received_uri)
         raise RemoteError(404, "the deck doesn't have one of those songs")
 
@@ -185,7 +203,8 @@ class Remote:
         a = got[0]
         top = "" if a.dir == "." else a.dir + "/"
         from .phone import _shown
-        inside = [_shown(t.path[len(top):] if t.path.startswith(top) else t.path) for t in a.tracks]
+
+        inside = [_shown(t.path[len(top) :] if t.path.startswith(top) else t.path) for t in a.tracks]
         if path is None:
             start = 0
         elif path in inside:
@@ -203,7 +222,6 @@ class Remote:
             return self._state(c)
 
         return self._run(act)
-
 
     def play_queue(self, body: dict) -> dict:
         songs = body.get("songs")
@@ -227,7 +245,7 @@ class Remote:
                     c.delete(f"0:{p}")
                 for i, u in enumerate(uris[:at]):
                     c.addid(u, i)
-                for u in uris[at + 1:]:
+                for u in uris[at + 1 :]:
                     c.add(u)
                 c.command_list_end()
             else:

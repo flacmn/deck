@@ -43,16 +43,37 @@ def music(tmp_path):
     a.mkdir(parents=True)
     for n, title in enumerate(["Be My Husband", "Nobody Knows You"], 1):
         (a / f"{n:02d} - {title}.flac").write_bytes(
-            flac_bytes(96000, 24, 200 + n, {"ARTIST": "Nina Simone", "ALBUM": "Pastel Blues", "DATE": "1965",
-                                            "TITLE": title, "TRACKNUMBER": str(n)}))
+            flac_bytes(
+                96000,
+                24,
+                200 + n,
+                {
+                    "ARTIST": "Nina Simone",
+                    "ALBUM": "Pastel Blues",
+                    "DATE": "1965",
+                    "TITLE": title,
+                    "TRACKNUMBER": str(n),
+                },
+            )
+        )
     (a / "._01 - Be My Husband.flac").write_bytes(b"AppleDouble junk")
     b = root / "The Beatles" / "White Album"
     for d in (1, 2):
         (b / f"CD{d}").mkdir(parents=True)
         for n in (1, 2):
             (b / f"CD{d}" / f"{n:02d}.flac").write_bytes(
-                flac_bytes(44100, 16, 120, {"ALBUMARTIST": "The Beatles ", "ALBUM": "The Beatles",
-                                            "TITLE": f"Song {d}-{n}", "TRACKNUMBER": str(n),
-                                            "DISCNUMBER": str(d)}))
+                flac_bytes(
+                    44100,
+                    16,
+                    120,
+                    {
+                        "ALBUMARTIST": "The Beatles ",
+                        "ALBUM": "The Beatles",
+                        "TITLE": f"Song {d}-{n}",
+                        "TRACKNUMBER": str(n),
+                        "DISCNUMBER": str(d),
+                    },
+                )
+            )
     (b / "cover.png").write_bytes(b"not really a png")
     return root

@@ -1,4 +1,5 @@
 """The phone as a remote (remote.py) through the phone service, against test_mpd's fake MPD."""
+
 import json
 
 import pytest
@@ -13,9 +14,15 @@ from test_phone import call, paired
 def deck(music, tmp_path):
     lib = Library.scan(str(music), str(tmp_path / "c.json"))
     fake = FakeMPD(lib.by_uri)
-    s = PhoneServer(lib, Pairings(str(tmp_path / "phones.json")), port=0, host="127.0.0.1", advertise=False,
-                    say=lambda m: None, mpd={"host": "127.0.0.1", "port": fake.port, "drive_uri": "",
-                                             "received_uri": "received"})
+    s = PhoneServer(
+        lib,
+        Pairings(str(tmp_path / "phones.json")),
+        port=0,
+        host="127.0.0.1",
+        advertise=False,
+        say=lambda m: None,
+        mpd={"host": "127.0.0.1", "port": fake.port, "drive_uri": "", "received_uri": "received"},
+    )
     s.start()
     yield s, fake, paired(s)["token"]
     s.stop()
@@ -45,9 +52,9 @@ def test_play_an_album_from_a_song_then_control_it(deck):
     assert remote(s, token, {"do": "toggle"})[1]["state"] == "pause"
     assert remote(s, token, {"do": "play"})[1]["state"] == "play"
     assert remote(s, token, {"do": "next"})[1]["index"] == 2
-    assert remote(s, token, {"do": "previous"})[1]["index"] == 1        # early in a song: the one before
+    assert remote(s, token, {"do": "previous"})[1]["index"] == 1  # early in a song: the one before
     fake.elapsed = 30.0
-    remote(s, token, {"do": "previous"})                                 # later: the same song from the start
+    remote(s, token, {"do": "previous"})  # later: the same song from the start
     assert fake.pos == 1 and fake.elapsed == 0
     assert remote(s, token, {"do": "volume", "volume": 140})[1]["volume"] == 100
     remote(s, token, {"do": "seek", "to": 42})
@@ -61,9 +68,9 @@ def test_refusals(deck):
     assert remote(s, token, {"do": "album", "album": aid, "path": "not/there.flac"})[0] == 404
     assert remote(s, token, {"do": "dance"})[0] == 400
     assert remote(s, token, {"do": "volume", "volume": "loud"})[0] == 400
-    assert remote(s, token, {"do": "seek", "to": 10})[0] == 409          # nothing playing
+    assert remote(s, token, {"do": "seek", "to": 10})[0] == 409  # nothing playing
     fake.volume = -1
-    assert remote(s, token, {"do": "volume", "volume": 10})[0] == 409    # no mixer
+    assert remote(s, token, {"do": "volume", "volume": 10})[0] == 409  # no mixer
 
 
 def test_a_stopped_mpd_is_said(deck):
@@ -73,11 +80,15 @@ def test_a_stopped_mpd_is_said(deck):
     assert remote(s, token)[0] == 503
 
 
-
-
 def test_none_without_mpd(music, tmp_path):
-    s = PhoneServer(Library.scan(str(music), str(tmp_path / "c.json")), Pairings(str(tmp_path / "p.json")), port=0,
-                    host="127.0.0.1", advertise=False, say=lambda m: None)
+    s = PhoneServer(
+        Library.scan(str(music), str(tmp_path / "c.json")),
+        Pairings(str(tmp_path / "p.json")),
+        port=0,
+        host="127.0.0.1",
+        advertise=False,
+        say=lambda m: None,
+    )
     s.start()
     try:
         token = paired(s)["token"]
@@ -90,8 +101,9 @@ def test_none_without_mpd(music, tmp_path):
 def test_the_phones_queue(deck):
     s, fake, token = deck
     (a1, (al1, f1)), (a2, (al2, f2)) = list(s.offer.items())[:2]
-    songs = [{"album": a1, "path": f.path} for f in f1 if f.path.endswith(".flac")][:2] + \
-            [{"album": a2, "path": f.path} for f in f2 if f.path.endswith(".flac")][:1]
+    songs = [{"album": a1, "path": f.path} for f in f1 if f.path.endswith(".flac")][:2] + [
+        {"album": a2, "path": f.path} for f in f2 if f.path.endswith(".flac")
+    ][:1]
     st, j = remote(s, token, {"do": "queue", "songs": songs, "at": 1, "position": 30})
     assert st == 200 and j["state"] == "play" and j["index"] == 1 and fake.elapsed == pytest.approx(30)
     assert [(q["album"], q["path"]) for q in j["queue"]] == [(x["album"], x["path"]) for x in songs]

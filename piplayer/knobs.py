@@ -7,19 +7,26 @@ Keyboard: Up/Down turn the right knob, Enter pushes it, Backspace or Escape hold
 The left knob says when it goes down and comes up ("down", "up"), and the UI takes the release as the push unless the
 right knob turned while it was held: that chord jumps by letter in a long list. Space does the same.
 """
+
 from __future__ import annotations
 
 import pygame
 
 KNOB = pygame.event.custom_type()
-HOLD_TIME = 0.55                     # seconds the right knob is held for "back", as in the mockup
+HOLD_TIME = 0.55  # seconds the right knob is held for "back", as in the mockup
 
 KEYS = {
-    pygame.K_DOWN: ("R", "turn", 1), pygame.K_UP: ("R", "turn", -1),
-    pygame.K_RETURN: ("R", "push", 0), pygame.K_KP_ENTER: ("R", "push", 0),
-    pygame.K_BACKSPACE: ("R", "hold", 0), pygame.K_ESCAPE: ("R", "hold", 0),
-    pygame.K_EQUALS: ("L", "turn", 1), pygame.K_PLUS: ("L", "turn", 1), pygame.K_KP_PLUS: ("L", "turn", 1),
-    pygame.K_MINUS: ("L", "turn", -1), pygame.K_KP_MINUS: ("L", "turn", -1),
+    pygame.K_DOWN: ("R", "turn", 1),
+    pygame.K_UP: ("R", "turn", -1),
+    pygame.K_RETURN: ("R", "push", 0),
+    pygame.K_KP_ENTER: ("R", "push", 0),
+    pygame.K_BACKSPACE: ("R", "hold", 0),
+    pygame.K_ESCAPE: ("R", "hold", 0),
+    pygame.K_EQUALS: ("L", "turn", 1),
+    pygame.K_PLUS: ("L", "turn", 1),
+    pygame.K_KP_PLUS: ("L", "turn", 1),
+    pygame.K_MINUS: ("L", "turn", -1),
+    pygame.K_KP_MINUS: ("L", "turn", -1),
     pygame.K_SPACE: ("L", "down", 0),
 }
 KEYS_UP = {pygame.K_SPACE: ("L", "up", 0)}
@@ -43,6 +50,7 @@ class GpioKnobs:
 
     def __init__(self, left: dict, right: dict, flip: bool = False):
         from gpiozero import Button, RotaryEncoder
+
         s = -1 if flip else 1
         self.parts = []
         for name, pins in (("L", left), ("R", right)):
@@ -65,6 +73,7 @@ class GpioKnobs:
                     if not state["held"]:
                         post("R", "push")
                     state["held"] = False
+
                 btn.when_held = held
                 btn.when_released = released
 

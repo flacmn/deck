@@ -1,4 +1,4 @@
-"""Room correction on the deck's audio path (phase 4 of spcmn/plans/room-tuning.md): switching it on and off, and
+"""Room correction on the deck's audio path: switching it on and off, and
 freeing the DAC for the measurement sweep.
 
     off:  MPD ──"DAC Pro" output──> the DAC                                      (as before: nothing in between)
@@ -17,9 +17,11 @@ written by whichever process switches it: the room service (the phone's Keep the
 
 Not yet run on a Pi: the websocket client follows CamillaDSP v3's websocket.md, and is tested against a stand-in.
 """
+
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import math
 import os
@@ -31,23 +33,23 @@ import subprocess
 import tempfile
 import threading
 import time
-from typing import Callable, Optional
+from collections.abc import Callable
 
 import numpy as np
 
 from . import wav
 
-ROOM_OUTPUT = "Room correction"        # MPD's loopback output (deploy/mpd.conf)
+ROOM_OUTPUT = "Room correction"  # MPD's loopback output (deploy/mpd.conf)
 SCOPE_OUTPUT = "scope"
-NOT_DAC = re.compile(r"^(vc4hdmi|hdmi|headphones|loopback|b1|b2)", re.I)     # as deploy/audio-card.sh
+NOT_DAC = re.compile(r"^(vc4hdmi|hdmi|headphones|loopback|b1|b2)", re.I)  # as deploy/audio-card.sh
 
 
 class ChainError(Exception):
-    """Something on the audio path didn't do what it was asked; the message is for the owner."""
+    """Something on the audio path didn't do what it was asked; the message is for the user."""
 
 
 # ---- the DAC ----------------------------------------------------------------------------------------------------------
-def dac_card(cards: str = "/proc/asound/cards") -> Optional[str]:
+def dac_card(cards: str = "/proc/asound/cards") -> str | None:
     """The DAC's ALSA card id: the first card that isn't HDMI, the Pi's own jack or a loopback (as audio-card.sh
     picks it for MPD). None without one."""
     try:
@@ -61,7 +63,7 @@ def dac_card(cards: str = "/proc/asound/cards") -> Optional[str]:
     return None
 
 
-def hdmi_card(cards: str = "/proc/asound/cards") -> Optional[str]:
+def hdmi_card(cards: str = "/proc/asound/cards") -> str | None:
     """The Pi's first HDMI output's ALSA card id (vc4hdmi0 on a Pi 4), or None."""
     try:
         with open(cards, encoding="utf-8", errors="replace") as f:
@@ -109,9 +111,12 @@ class Camilla:
         try:
             with socket.create_connection((self.host, self.port), timeout=self.timeout) as s:
                 key = base64.b64encode(secrets.token_bytes(16)).decode()
-                s.sendall((f"GET / HTTP/1.1\r\nHost: {self.host}:{self.port}\r\nUpgrade: websocket\r\n"
-                           f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n")
-                          .encode())
+                s.sendall(
+                    (
+                        f"GET / HTTP/1.1\r\nHost: {self.host}:{self.port}\r\nUpgrade: websocket\r\n"
+                        f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+                    ).encode()
+                )
                 head = b""
                 while b"\r\n\r\n" not in head:
                     chunk = s.recv(1024)
@@ -157,6 +162,7 @@ def _frame(payload: bytes, opcode: int = 1) -> bytes:
 
 def _read_text(s: socket.socket, buf: bytes = b"") -> str:
     """The next text message (fragments joined; pings and other control frames skipped)."""
+
     def need(n):
         nonlocal buf
         while len(buf) < n:
@@ -166,6 +172,7 @@ def _read_text(s: socket.socket, buf: bytes = b"") -> str:
             buf += chunk
         out, buf = buf[:n], buf[n:]
         return out
+
     parts = []
     while True:
         b0, b1 = need(2)
@@ -196,6 +203,7 @@ class Mpd:
 
     def _client(self):
         from mpd import MPDClient
+
         c = MPDClient()
         c.timeout = 10
         try:
@@ -209,10 +217,8 @@ class Mpd:
         try:
             return fn(c)
         finally:
-            try:
+            with contextlib.suppress(Exception):  # the connection is being dropped, whatever state it is in
                 c.disconnect()
-            except Exception:
-                pass
 
     def outputs(self) -> list[dict]:
         return self.run(lambda c: c.outputs())
@@ -221,8 +227,11 @@ class Mpd:
         """MPD's output ids: (the DAC's, the loopback's). The DAC's are the ALSA outputs other than the loopback."""
         outs = self.outputs()
         loop = [o["outputid"] for o in outs if o.get("outputname") == ROOM_OUTPUT]
-        dac = [o["outputid"] for o in outs if o.get("outputname") not in (ROOM_OUTPUT, SCOPE_OUTPUT)
-               and o.get("plugin", "alsa") == "alsa"]
+        dac = [
+            o["outputid"]
+            for o in outs
+            if o.get("outputname") not in (ROOM_OUTPUT, SCOPE_OUTPUT) and o.get("plugin", "alsa") == "alsa"
+        ]
         return dac, loop
 
     def enable(self, ids: list[str], on: bool = True) -> None:
@@ -230,20 +239,27 @@ class Mpd:
 
     def release(self) -> dict:
         """Pause, and turn every ALSA output off so the DAC is free. Returns what to put back."""
+
         def go(c):
             st = c.status()
             outs = c.outputs()
-            on = [o["outputid"] for o in outs if o.get("outputenabled") == "1"
-                  and o.get("outputname") != SCOPE_OUTPUT and o.get("plugin", "alsa") == "alsa"]
+            on = [
+                o["outputid"]
+                for o in outs
+                if o.get("outputenabled") == "1"
+                and o.get("outputname") != SCOPE_OUTPUT
+                and o.get("plugin", "alsa") == "alsa"
+            ]
             if st.get("state") == "play":
                 c.pause(1)
             for i in on:
                 c.disableoutput(i)
             return {"outputs": on, "volume": int(st.get("volume", -1) or -1)}
+
         return self.run(go)
 
     def restore(self, held: dict) -> None:
-        """The outputs back as they were (the music stays paused: the owner is measuring)."""
+        """The outputs back as they were (the music stays paused: the user is measuring)."""
         self.run(lambda c: [c.enableoutput(i) for i in held.get("outputs", [])])
 
 
@@ -252,9 +268,16 @@ class Chain:
     """Room correction on or off, and the DAC lent to the sweep. Safe to call from two processes: each step reads
     MPD's and CamillaDSP's state as it is, and the state file is written atomically."""
 
-    def __init__(self, cfg: dict, state_path: str, mpd: Optional[Mpd] = None, camilla: Optional[Camilla] = None,
-                 aplay: Optional[Callable] = None, cards: str = "/proc/asound/cards"):
-        self.cfg = cfg                                    # the [room] settings
+    def __init__(
+        self,
+        cfg: dict,
+        state_path: str,
+        mpd: Mpd | None = None,
+        camilla: Camilla | None = None,
+        aplay: Callable | None = None,
+        cards: str = "/proc/asound/cards",
+    ):
+        self.cfg = cfg  # the [room] settings
         self.state_path = os.path.expanduser(state_path)
         self.mpd = mpd or Mpd()
         self.camilla = camilla or Camilla(port=int(cfg.get("camilladsp_port", 1234)))
@@ -302,7 +325,7 @@ class Chain:
         if r.returncode != 0:
             raise ChainError("Correction rejected: " + (r.stderr or r.stdout).strip()[:300])
 
-    def switch_on(self, path: Optional[str] = None, filters: Optional[int] = None) -> str:
+    def switch_on(self, path: str | None = None, filters: int | None = None) -> str:
         with self._lock:
             path = path or self.state().get("config")
             if not path or not os.path.exists(path):
@@ -311,11 +334,11 @@ class Chain:
             dac, loop = self.mpd.kinds()
             if not loop:
                 raise ChainError(f'MPD output "{ROOM_OUTPUT}" missing')
-            self.mpd.enable(dac, False)                   # the DAC freed for CamillaDSP
+            self.mpd.enable(dac, False)  # the DAC freed for CamillaDSP
             try:
                 self.camilla.start(path)
             except ChainError:
-                self.mpd.enable(dac)                      # straight to the DAC again: never left silent
+                self.mpd.enable(dac)  # straight to the DAC again: never left silent
                 raise
             self.mpd.enable(loop)
             n = filters if filters is not None else self.state().get("filters")
@@ -326,10 +349,8 @@ class Chain:
         with self._lock:
             dac, loop = self.mpd.kinds()
             self.mpd.enable(loop, False)
-            try:
+            with contextlib.suppress(ChainError):  # not running: the DAC is free anyway
                 self.camilla.stop()
-            except ChainError:
-                pass                                      # not running: the DAC is free anyway
             self._save(on=False)
             self.mpd.enable(dac)
         return "Room correction off: bit-perfect"
@@ -343,7 +364,7 @@ class Chain:
     def toggle(self) -> str:
         return self.switch_off() if self.on else self.switch_on()
 
-    def restore(self, tries: int = 10, wait: float = 2.0) -> Optional[str]:
+    def restore(self, tries: int = 10, wait: float = 2.0) -> str | None:
         """At start: put the path back as the state file says (CamillaDSP starts idle after a reboot). MPD and
         CamillaDSP may still be starting, so it tries for a while; until it works the music goes straight to the DAC."""
         if not (self.on and self.saved()):
@@ -368,19 +389,21 @@ class Chain:
             was_on = self.on
             try:
                 if was_on:
-                    try:
+                    with contextlib.suppress(ChainError):
                         self.camilla.stop()
-                    except ChainError:
-                        pass
                 gain = software_volume(held["volume"]) if held.get("volume", -1) >= 0 else 1.0
-                dev = device(self.cfg.get("device", "auto"), plug=True, cards=self.cards,
-                             hdmi=bool(self.cfg.get("hdmi_for_testing")))
+                dev = device(
+                    self.cfg.get("device", "auto"),
+                    plug=True,
+                    cards=self.cards,
+                    hdmi=bool(self.cfg.get("hdmi_for_testing")),
+                )
                 self._aplay(signal * gain, rate, dev)
             finally:
                 if was_on and self.state().get("config"):
                     try:
                         self.camilla.start(self.state()["config"])
-                    except ChainError:              # straight to the DAC rather than silent
+                    except ChainError:  # straight to the DAC rather than silent
                         self._save(on=False)
                         held = {"outputs": self.mpd.kinds()[0]}
                 self.mpd.restore(held)
@@ -391,8 +414,9 @@ def _aplay(signal: np.ndarray, rate: int, dev: str) -> None:
         f.write(wav.write(signal, rate, 16))
         f.flush()
         try:
-            subprocess.run(["aplay", "-q", "-D", dev, f.name], check=True, capture_output=True,
-                           timeout=len(signal) / rate + 30)
+            subprocess.run(
+                ["aplay", "-q", "-D", dev, f.name], check=True, capture_output=True, timeout=len(signal) / rate + 30
+            )
         except FileNotFoundError:
             raise ChainError("aplay isn't installed (sudo apt install alsa-utils).")
         except subprocess.CalledProcessError as exc:

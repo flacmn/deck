@@ -1,6 +1,7 @@
-"""What ships must carry no GPL code, so flacmn deck's software stays under the Apache License 2.0 (owner,
-2026-11-16, as desktop flacmn and the phone). LGPL packages stay separate and replaceable; MPD, ffmpeg and CamillaDSP
+"""What ships must carry no GPL code, so flacmn deck's software stays under the Apache License 2.0, as desktop
+flacmn and the phone. LGPL packages stay separate and replaceable; MPD, ffmpeg and CamillaDSP
 are separate programs."""
+
 import importlib.metadata as md
 import re
 
@@ -13,8 +14,13 @@ def _name(r):
 
 def _text(d):
     m = d.metadata
-    return " | ".join([m.get("License-Expression") or "", (m.get("License") or "")[:200],
-                       *[c for c in (m.get_all("Classifier") or []) if c.startswith("License")]])
+    return " | ".join(
+        [
+            m.get("License-Expression") or "",
+            (m.get("License") or "")[:200],
+            *[c for c in (m.get_all("Classifier") or []) if c.startswith("License")],
+        ]
+    )
 
 
 def strong_copyleft(t):

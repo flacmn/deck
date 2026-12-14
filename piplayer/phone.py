@@ -1,5 +1,5 @@
 """The library on the phone: flacmn on the phone finds this player on the home network, pairs once, then streams or
-copies any album from the music drive, at home and away from home. There is no spcmn server: away from home, the
+copies any album from the music drive, at home and away from home. There is no server of ours: away from home, the
 phone connects straight to the player through the home router (router.py, docs/away-from-home.md).
 
     python -m piplayer.phone --music /mnt/music          prints the pairing code and the address (also shown on the deck's Home screen)
@@ -14,7 +14,7 @@ and seek in it (docs/phone-streaming.md):
                                           with an ETag and Last-Modified, and an If-Range that no longer matches
                                           gets the whole file: iOS's background downloader resumes only with these
          &format=cd|aac256-adts|aac128-adts -> the song made smaller as it's sent (chunked; the phone's Streaming quality)
-         &format=aac256|aac128            -> an AAC .m4a, made whole first (phones before 2026-11-10)
+         &format=aac256|aac128            -> an AAC .m4a, made whole first (older phones)
     GET  /phone/info                      -> {"id", "name", "cert_sha256", "away", "formats", "receive"}  (Bearer token)
 
 and, at home only, albums sent to the deck from the phone or desktop flacmn, kept in received_dir on the SD card
@@ -43,9 +43,11 @@ without either, the phone takes the address typed in. A wrong code five times ov
 pairs one phone. Only a hash of each phone's token is kept, in phones.json. It listens on every network address,
 so nothing is served without a token.
 """
+
 from __future__ import annotations
 
 import argparse
+import contextlib
 import email.utils
 import hashlib
 import ipaddress
@@ -67,6 +69,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import config
+from .config import CODE_FILE
 from .colours import FILE as COLOURS, Chosen
 from .library import RECEIVED, Album, Library
 from .router import LEASE, Opener, make_certificate
@@ -75,16 +78,15 @@ from .verify import NICE, Verifier
 from .watch import DriveWatch
 
 SERVICE = "_flacmn._tcp"
-CHUNK = 1 << 16         # read and written at a time under TLS
-SLICE = 4 << 20         # handed to sendfile at a time on the home port, so the log can say how much went
+CHUNK = 1 << 16  # read and written at a time under TLS
+SLICE = 4 << 20  # handed to sendfile at a time on the home port, so the log can say how much went
 WRONG_CODES = 5
-WAIT_AFTER_WRONG = 30   # seconds no code is taken after WRONG_CODES wrong ones, doubled each time again, up to 10 min
+WAIT_AFTER_WRONG = 30  # seconds no code is taken after WRONG_CODES wrong ones, doubled each time again, up to 10 min
 WAIT_MOST = 600
-from .config import CODE_FILE  # noqa: E402  (beside phones.json, for the deck's screen)
-GZIP_OVER = 1 << 14     # /phone/albums is gzipped above this when the phone accepts it (2.8 MB for 2000 albums)
-MAX_BODY = 4 << 20      # a pairing request is under 200 bytes; a phone's plays and playlists can run to a few hundred KB
-SMALL_BODY = 1 << 16    # a refused upload this small is read and dropped, so the connection stays usable
-IDLE = 60               # seconds a connection may sit silent (mid-request, or kept alive between requests)
+GZIP_OVER = 1 << 14  # /phone/albums is gzipped above this when the phone accepts it (2.8 MB for 2000 albums)
+MAX_BODY = 4 << 20  # a pairing request is under 200 bytes; a phone's plays and playlists can run to a few hundred KB
+SMALL_BODY = 1 << 16  # a refused upload this small is read and dropped, so the connection stays usable
+IDLE = 60  # seconds a connection may sit silent (mid-request, or kept alive between requests)
 
 # The smaller copies a phone can ask for (its Streaming quality setting): the file's extension and ffmpeg's options.
 FORMATS = {
@@ -96,27 +98,46 @@ FORMATS = {
     "aac256-adts": ("aac", ["-c:a", "aac", "-aac_coder", "fast", "-b:a", "256k"]),
     "aac128-adts": ("aac", ["-c:a", "aac", "-aac_coder", "fast", "-b:a", "128k"]),
 }
-# The copies sent as ffmpeg makes them (2026-11-10), by ffmpeg's muxer for a pipe. Made whole first, a copy started
-# only when it was all made: on the owner's Pi 4 a 5-minute 24/96 song took 3.1 s to become CD quality, and AAC 13 s
+# The copies sent as ffmpeg makes them, by ffmpeg's muxer for a pipe. Made whole first, a copy started
+# only when it was all made: on a Pi 4 a 5-minute 24/96 song took 3.1 s to become CD quality, and AAC 13 s
 # (22x real time, one core), while the original's first megabyte is there in a tenth of a second. Sent as they're
 # made, the first second of audio leaves within half a second (docs/phone-streaming.md, "How fast each quality
 # streams"). The .m4a formats stay for phones from before, which ask for them by name.
 LIVE = {"cd": "flac", "aac256-adts": "adts", "aac128-adts": "adts"}
-PRIMING = 1024          # silent frames ffmpeg's AAC encoder puts first; an ADTS stream can't say so, so a tag does
-AAC_MOST = 48000        # AAC copies of hi-res (88.2 to 192 kHz) are made at 48 kHz: what phones expect, and quicker
+PRIMING = 1024  # silent frames ffmpeg's AAC encoder puts first; an ADTS stream can't say so, so a tag does
+AAC_MOST = 48000  # AAC copies of hi-res (88.2 to 192 kHz) are made at 48 kHz: what phones expect, and quicker
 # ffmpeg's own AAC encoder runs on one core, about 11x real time on a Pi 4 (22 s for a 4-minute song, measured
-# 2026-10-31) with its default coder; "fast" takes about half that (22x, 13 s for 5 minutes, 2026-11-10).
+# on a Pi 4) with its default coder; "fast" takes about half that (22x, 13 s for 5 minutes).
 IMAGE = re.compile(r"\.(jpe?g|png|gif|webp|bmp)$", re.I)
 PHONE_CANT = (".ogg", ".opus")
-AHEAD = 2               # the album's next songs converted once one is asked for, so they're kept when the phone asks
+AHEAD = 2  # the album's next songs converted once one is asked for, so they're kept when the phone asks
 
 # Receiving albums (docs/receive-albums.md)
-RESERVE = 1 << 30       # left free on the SD card: received albums never fill it
-RECV_CHUNK = 1 << 20    # read from the connection and written at a time: an album can be gigabytes
-LINGER = 2.0            # seconds the rest of a body refused unread is read and dropped, so the answer reaches the sender
+RESERVE = 1 << 30  # left free on the SD card: received albums never fill it
+RECV_CHUNK = 1 << 20  # read from the connection and written at a time: an album can be gigabytes
+LINGER = 2.0  # seconds the rest of a body refused unread is read and dropped, so the answer reaches the sender
 LABELS = ".flacmn.json"  # the phone's labels: the one hidden name taken
-RECEIVE_EXT = {".flac", ".m4a", ".mp3", ".wav", ".aif", ".aiff", ".ogg", ".opus", ".wv", ".ape", ".dsf",
-               ".jpg", ".jpeg", ".png", ".webp", ".cue", ".log", ".txt", ".pdf"}
+RECEIVE_EXT = {
+    ".flac",
+    ".m4a",
+    ".mp3",
+    ".wav",
+    ".aif",
+    ".aiff",
+    ".ogg",
+    ".opus",
+    ".wv",
+    ".ape",
+    ".dsf",
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".webp",
+    ".cue",
+    ".log",
+    ".txt",
+    ".pdf",
+}
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
@@ -194,18 +215,35 @@ def source_frames(path: str) -> tuple[int, int] | None:
     probe, sr = shutil.which("ffprobe"), 0
     if probe:
         try:
-            out = subprocess.run([probe, "-v", "error", "-select_streams", "a:0", "-show_entries",
-                                  "stream=sample_rate,duration_ts,time_base", "-of", "json", path],
-                                 capture_output=True, text=True, timeout=20).stdout
+            out = subprocess.run(
+                [
+                    probe,
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "a:0",
+                    "-show_entries",
+                    "stream=sample_rate,duration_ts,time_base",
+                    "-of",
+                    "json",
+                    path,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            ).stdout
             st = json.loads(out)["streams"][0]
             sr = int(st["sample_rate"])
             if st.get("time_base") == f"1/{sr}" and int(st.get("duration_ts") or 0) > 0:
                 return int(st["duration_ts"]), sr
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError):
             pass
-        try:                                              # count them: about a second for a song on a Pi 4
-            out = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-map", "0:a:0", "-ac", "1",
-                                  "-f", "s16le", "-"], capture_output=True, timeout=120)
+        try:  # count them: about a second for a song on a Pi 4
+            out = subprocess.run(
+                ["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-map", "0:a:0", "-ac", "1", "-f", "s16le", "-"],
+                capture_output=True,
+                timeout=120,
+            )
             if out.returncode == 0 and sr:
                 return len(out.stdout) // 2, sr
         except (OSError, subprocess.SubprocessError):
@@ -225,7 +263,7 @@ def id3_smpb(frames: int, priming: int = PRIMING) -> bytes:
     so songs follow each other without a gap as from an .m4a."""
     padding = -(-(frames + priming) // 1024) * 1024 - priming - frames
     text = (f" 00000000 {priming:08X} {padding:08X} {frames:016X}" + " 00000000" * 8).encode()
-    body = b"\x00iTunSMPB\x00" + text                    # encoding Latin-1, description, value
+    body = b"\x00iTunSMPB\x00" + text  # encoding Latin-1, description, value
     frame = b"TXXX" + len(body).to_bytes(4, "big") + b"\x00\x00" + body
     size = len(frame)
     return b"ID3\x03\x00\x00" + bytes([(size >> 21) & 127, (size >> 14) & 127, (size >> 7) & 127, size & 127]) + frame
@@ -246,20 +284,20 @@ class Live:
 
     def __init__(self, tmp: str, out: str, background: bool):
         self.tmp, self.out, self.background = tmp, out, background
-        self.size = 0                                     # bytes written so far
-        self.done = False                                 # finished, one way or the other
+        self.size = 0  # bytes written so far
+        self.done = False  # finished, one way or the other
         self.error: str | None = None
         self.readers = 0
-        self.slot = not background                        # holds the Transcoder's one slot until ffmpeg ends
+        self.slot = not background  # holds the Transcoder's one slot until ffmpeg ends
         self.proc: subprocess.Popen | None = None
         self.cv = threading.Condition()
         self.started = time.monotonic()
-        self.convert = 0.0                                # seconds ffmpeg took, once done
+        self.convert = 0.0  # seconds ffmpeg took, once done
 
     def chunks(self, alive=lambda: True, size: int = 1 << 16):
         """The copy's bytes as they come; raises OSError if ffmpeg fails part way, Gone if `alive()` turns false
         while waiting for more."""
-        with open(self.tmp, "rb") as fh:                  # opened before it's renamed or deleted: still readable
+        with open(self.tmp, "rb") as fh:  # opened before it's renamed or deleted: still readable
             at = 0
             while True:
                 with self.cv:
@@ -310,11 +348,11 @@ class Transcoder:
         self._locks: dict[str, threading.Lock] = {}
         self._lock = threading.Lock()
         self._slots = threading.Semaphore(slots)
-        self._ahead: list[tuple[Offered, str]] = []      # songs to convert before the phone asks ([ahead])
+        self._ahead: list[tuple[Offered, str]] = []  # songs to convert before the phone asks ([ahead])
         self._ahead_cv = threading.Condition()
         self._ahead_thread: threading.Thread | None = None
-        self._live: dict[str, Live] = {}                  # the LIVE copies being made, by key
-        try:                                              # half-made copies of a service stopped mid-ffmpeg
+        self._live: dict[str, Live] = {}  # the LIVE copies being made, by key
+        try:  # half-made copies of a service stopped mid-ffmpeg
             for e in os.scandir(dir):
                 if e.name.startswith(".") and e.is_file():
                     self._discard(e.path)
@@ -325,7 +363,9 @@ class Transcoder:
     def formats(self) -> list[str]:
         return list(FORMATS) if self.ffmpeg else []
 
-    def get(self, f: Offered, fmt: str, alive=lambda: True, timing: dict | None = None, background: bool = False) -> str:
+    def get(
+        self, f: Offered, fmt: str, alive=lambda: True, timing: dict | None = None, background: bool = False
+    ) -> str:
         """The path of `f` in `fmt`, made now if it isn't kept. Raises OSError when ffmpeg fails, Gone when `alive()`
         turns false first. `timing` is given the seconds spent waiting for ffmpeg ("slot") and converting ("convert").
         `background` ([ahead]): low priority, and without taking the slot the songs asked for use."""
@@ -334,7 +374,7 @@ class Transcoder:
             got = self.live(f, fmt, alive, timing, background)
             if isinstance(got, str):
                 return got
-            try:                                          # wait for the whole copy (converted ahead, or a Range)
+            try:  # wait for the whole copy (converted ahead, or a Range)
                 got.wait(alive)
             finally:
                 self.leave(got)
@@ -345,15 +385,15 @@ class Transcoder:
         ext, opts = FORMATS[fmt]
         with self._lock:
             lock = self._locks.setdefault(key, threading.Lock())
-        while not lock.acquire(timeout=0.25):             # being made for another phone, or ahead
+        while not lock.acquire(timeout=0.25):  # being made for another phone, or ahead
             if not alive():
                 raise Gone()
         try:
             if os.path.exists(out):
-                os.utime(out)                             # just used
+                os.utime(out)  # just used
                 return out
             os.makedirs(self.dir, exist_ok=True)
-            tmp = os.path.join(self.dir, f".{key}.{ext}")   # ffmpeg picks the container from the extension
+            tmp = os.path.join(self.dir, f".{key}.{ext}")  # ffmpeg picks the container from the extension
             t = time.monotonic()
             while not background and not self._slots.acquire(timeout=0.25):
                 if not alive():
@@ -365,8 +405,25 @@ class Transcoder:
                     raise Gone()
                 if ext == "m4a" and self.rate(f.full) > AAC_MOST:
                     opts = [*opts, "-ar", str(AAC_MOST)]
-                err = self._run([*(NICE if background else []), self.ffmpeg, "-nostdin", "-v", "error", "-y",
-                                 "-i", f.full, "-map", "0:a:0", "-map_metadata", "0", *opts, tmp], alive)
+                err = self._run(
+                    [
+                        *(NICE if background else []),
+                        self.ffmpeg,
+                        "-nostdin",
+                        "-v",
+                        "error",
+                        "-y",
+                        "-i",
+                        f.full,
+                        "-map",
+                        "0:a:0",
+                        "-map_metadata",
+                        "0",
+                        *opts,
+                        tmp,
+                    ],
+                    alive,
+                )
             except BaseException:
                 self._discard(tmp)
                 raise
@@ -380,8 +437,8 @@ class Transcoder:
             os.replace(tmp, out)
         finally:
             lock.release()
-            if os.path.exists(out):                       # made: whoever comes next finds it (kept otherwise, so
-                with self._lock:                          # two waiting for a failed copy don't both make it)
+            if os.path.exists(out):  # made: whoever comes next finds it (kept otherwise, so
+                with self._lock:  # two waiting for a failed copy don't both make it)
                     self._locks.pop(key, None)
         self.trim(keep=out)
         return out
@@ -391,8 +448,9 @@ class Transcoder:
         key = hashlib.sha1(f"{f.full}\0{st.st_size}\0{st.st_mtime_ns}\0{fmt}".encode()).hexdigest()
         return key, os.path.join(self.dir, f"{key}.{FORMATS[fmt][0]}")
 
-    def live(self, f: Offered, fmt: str, alive=lambda: True, timing: dict | None = None,
-             background: bool = False) -> str | Live:
+    def live(
+        self, f: Offered, fmt: str, alive=lambda: True, timing: dict | None = None, background: bool = False
+    ) -> str | Live:
         """A LIVE copy of `f`: its path when it's kept, else the Live being made, joined (started if need be: in the
         one slot, or at low priority outside it when `background`). Call `leave` with it when done reading: the
         last phone to leave a copy that isn't being converted ahead stops it. Raises Gone when `alive()` turns false
@@ -401,7 +459,7 @@ class Transcoder:
         key, out = self._key(f, fmt)
         with self._lock:
             if os.path.exists(out):
-                os.utime(out)                             # just used
+                os.utime(out)  # just used
                 return out
             job = self._live.get(key)
             if job is not None:
@@ -415,7 +473,7 @@ class Transcoder:
             if not alive():
                 raise Gone()
         timing["slot"] = time.monotonic() - t
-        with self._lock:                                  # another phone may have started it meanwhile
+        with self._lock:  # another phone may have started it meanwhile
             if os.path.exists(out) or key in self._live:
                 if not background:
                     self._slots.release()
@@ -437,7 +495,7 @@ class Transcoder:
         with job.cv:
             job.readers -= 1
             if job.readers <= 0 and not job.background and not job.done:
-                job.stop()                                # nobody wants it: the phone moved on
+                job.stop()  # nobody wants it: the phone moved on
 
     def _start(self, job: Live, f: Offered, fmt: str) -> None:
         ext, opts = FORMATS[fmt]
@@ -447,19 +505,39 @@ class Transcoder:
         frames, rate = n
         out_rate = 44100 if fmt == "cd" else min(rate, AAC_MOST)
         length = out_frames(frames, rate, out_rate)
-        trim = f"apad=whole_len={length},atrim=end_sample={length}"   # exactly the length the header says
-        if fmt == "cd":                                   # the dither stays where the bits are cut (checked)
-            opts = [o if o != "aresample=44100:dither_method=triangular" else
-                    f"aresample=44100:dither_method=triangular,aformat=sample_fmts=s16,{trim}" for o in opts]
+        trim = f"apad=whole_len={length},atrim=end_sample={length}"  # exactly the length the header says
+        if fmt == "cd":  # the dither stays where the bits are cut (checked)
+            opts = [
+                o
+                if o != "aresample=44100:dither_method=triangular"
+                else f"aresample=44100:dither_method=triangular,aformat=sample_fmts=s16,{trim}"
+                for o in opts
+            ]
         else:
             opts = [*opts, "-af", (f"aresample={out_rate}," if out_rate != rate else "") + trim]
-        cmd = [*(NICE if job.background else []), self.ffmpeg, "-nostdin", "-v", "error", "-i", f.full,
-               "-map", "0:a:0", "-map_metadata", "0", *opts, "-f", LIVE[fmt], "-"]
-        open(job.tmp, "wb").close()                       # there for readers from the start
+        cmd = [
+            *(NICE if job.background else []),
+            self.ffmpeg,
+            "-nostdin",
+            "-v",
+            "error",
+            "-i",
+            f.full,
+            "-map",
+            "0:a:0",
+            "-map_metadata",
+            "0",
+            *opts,
+            "-f",
+            LIVE[fmt],
+            "-",
+        ]
+        open(job.tmp, "wb").close()  # there for readers from the start
         job.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         head = id3_smpb(length) if LIVE[fmt] == "adts" else None
-        threading.Thread(target=self._pump, args=(job, head, length if fmt == "cd" else None), daemon=True,
-                         name="convert-live").start()
+        threading.Thread(
+            target=self._pump, args=(job, head, length if fmt == "cd" else None), daemon=True, name="convert-live"
+        ).start()
 
     def _pump(self, job: Live, head: bytes | None, flac_length: int | None) -> None:
         """ffmpeg's output into the hidden file, a piece at a time, the FLAC's length or the ADTS tag put in first."""
@@ -511,6 +589,7 @@ class Transcoder:
     def rate(path: str) -> int:
         """The file's sample rate: from a FLAC's STREAMINFO, else ffprobe's word; 0 when neither can tell."""
         from .library import read_flac
+
         try:
             info = (read_flac(path) or {}).get("info")
             if info:
@@ -521,8 +600,23 @@ class Transcoder:
         if not probe:
             return 0
         try:
-            out = subprocess.run([probe, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate",
-                                  "-of", "csv=p=0", path], capture_output=True, text=True, timeout=20).stdout
+            out = subprocess.run(
+                [
+                    probe,
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "a:0",
+                    "-show_entries",
+                    "stream=sample_rate",
+                    "-of",
+                    "csv=p=0",
+                    path,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            ).stdout
             return int(out.strip().splitlines()[0])
         except (OSError, subprocess.SubprocessError, ValueError, IndexError):
             return 0
@@ -543,16 +637,15 @@ class Transcoder:
                 while not self._ahead:
                     self._ahead_cv.wait()
                 f, fmt = self._ahead.pop(0)
-            try:
+            with contextlib.suppress(OSError, Gone):  # the phone asks for it itself, and hears what went wrong
                 self.get(f, fmt, background=True)
-            except (OSError, Gone):
-                pass                                      # the phone asks for it itself, and hears what went wrong
 
     @staticmethod
     def _run(cmd: list, alive) -> str | None:
         """Run ffmpeg, stopping it if `alive()` turns false (Gone). None when it worked, else what it said."""
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                                start_new_session=True)                 # its own group: stopped whole
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, start_new_session=True
+        )  # its own group: stopped whole
         while True:
             try:
                 _, err = proc.communicate(timeout=0.25)
@@ -568,10 +661,8 @@ class Transcoder:
 
     @staticmethod
     def _discard(path: str) -> None:
-        try:
+        with contextlib.suppress(OSError):
             os.remove(path)
-        except OSError:
-            pass
 
     def trim(self, keep: str = "") -> None:
         try:
@@ -595,14 +686,14 @@ def lan_addresses() -> list[str]:
     """This machine's IPv4 address on the home network (the one its default route goes out of)."""
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.0.2.1", 9))                 # no packet is sent: this only picks the outgoing address
+            s.connect(("192.0.2.1", 9))  # no packet is sent: this only picks the outgoing address
             return [s.getsockname()[0]]
     except OSError:
         return []
 
 
 DEFAULT_NAME = "Deck"
-KINDS = ("deck", "server")      # a flacmn deck, or the same service on an always-on computer (docs/server.md)
+KINDS = ("deck", "server")  # a flacmn deck, or the same service on an always-on computer (docs/server.md)
 
 
 def computer_name() -> str:
@@ -621,21 +712,29 @@ _TAILNET = (0.0, [])
 
 
 def tailnet_addresses() -> list[str]:
-    """Where a phone on the owner's own Tailscale network reaches this player (its MagicDNS name, then its addresses),
-    when Tailscale runs here: the way in for homes the router can't open (a shared address, two routers). The owner's
-    own Tailscale account; nothing of spcmn's. Asked at most once a minute."""
+    """Where a phone on the user's own Tailscale network reaches this player (its MagicDNS name, then its addresses),
+    when Tailscale runs here: the way in for homes the router can't open (a shared address, two routers). Uses the
+    user's own Tailscale account, no service of ours. Asked at most once a minute."""
     global _TAILNET
     if time.monotonic() - _TAILNET[0] < 60:
         return _TAILNET[1]
     out: list[str] = []
-    exe = shutil.which("tailscale") or next((p for p in ("/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-                                                         r"C:\Program Files\Tailscale\tailscale.exe")
-                                             if os.path.exists(p)), None)
+    exe = shutil.which("tailscale") or next(
+        (
+            p
+            for p in (
+                "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+                r"C:\Program Files\Tailscale\tailscale.exe",
+            )
+            if os.path.exists(p)
+        ),
+        None,
+    )
     if exe:
         try:
             got = subprocess.run([exe, "status", "--json"], capture_output=True, text=True, timeout=5)
             me = json.loads(got.stdout or "{}").get("Self") or {}
-            if (dns := str(me.get("DNSName") or "").rstrip(".")):
+            if dns := str(me.get("DNSName") or "").rstrip("."):
                 out.append(dns)
             out += [ip for ip in me.get("TailscaleIPs") or [] if isinstance(ip, str) and ":" not in ip]
         except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
@@ -645,8 +744,8 @@ def tailnet_addresses() -> list[str]:
 
 
 def player_name(name: str | None = None) -> str:
-    """What the phone shows: the deck's `name` in config.toml (owner, 2026-11-10: just the machine's name, such as
-    "Sam's flacmn deck pro"; it was "flacmn deck on <hostname>"), "flacmn deck" when it isn't set."""
+    """What the phone shows: the deck's `name` in config.toml (just the machine's name, such as "Sam's flacmn deck"),
+    "flacmn deck" when it isn't set."""
     return ((name or "").strip() or DEFAULT_NAME)[:60]
 
 
@@ -686,7 +785,7 @@ class Pairings:
         with self._lock:
             data = self._read()
             data.setdefault("id", secrets.token_hex(8))
-            phones = [p for p in data.get("phones", []) if p.get("device") != device]     # pairing again replaces it
+            phones = [p for p in data.get("phones", []) if p.get("device") != device]  # pairing again replaces it
             phones.append({"device": device, "token_hash": _hash(token), "paired": time.time()})
             data["phones"] = phones
             self._write(data)
@@ -696,15 +795,23 @@ class Pairings:
         if not token:
             return None
         h = _hash(token)
-        return next((p.get("device", "A phone") for p in self._read().get("phones", [])
-                     if secrets.compare_digest(p.get("token_hash", ""), h)), None)
-
+        return next(
+            (
+                p.get("device", "A phone")
+                for p in self._read().get("phones", [])
+                if secrets.compare_digest(p.get("token_hash", ""), h)
+            ),
+            None,
+        )
 
     def phones(self) -> list[dict]:
         """The paired phones, for the list a phone shows (with Remove) and `--phones`: an id (the start of the token's
         hash, never the token), the name it gave and when it paired."""
-        return [{"id": p.get("token_hash", "")[:12], "device": p.get("device", "A phone"), "paired": p.get("paired")}
-                for p in self._read().get("phones", []) if p.get("token_hash")]
+        return [
+            {"id": p.get("token_hash", "")[:12], "device": p.get("device", "A phone"), "paired": p.get("paired")}
+            for p in self._read().get("phones", [])
+            if p.get("token_hash")
+        ]
 
     def phone_id(self, token: str) -> str | None:
         return _hash(token)[:12] if token and self.device_for(token) else None
@@ -730,7 +837,7 @@ def _hash(token: str) -> str:
 
 @dataclass
 class Offered:
-    path: str            # inside the album's folder, with forward slashes ("CD1/01.flac" for a disc subfolder)
+    path: str  # inside the album's folder, with forward slashes ("CD1/01.flac" for a disc subfolder)
     full: str
     size: int
 
@@ -752,18 +859,18 @@ def offer(lib: Library) -> dict[str, tuple[Album, list[Offered]]]:
     out = {}
     for a in lib.albums:
         if a.tracks and all(t.path.lower().endswith(PHONE_CANT) for t in a.tracks):
-            continue                                      # an iPhone can't play Ogg or Opus: as the phone leaves them out
+            continue  # an iPhone can't play Ogg or Opus: as the phone leaves them out
         rels = [t.path for t in a.tracks]
         if a.cover and a.cover[0] == "file":
             rels.append(a.cover[1])
         files = []
         for rel in rels:
-            if a.dir == ".":                              # tracks straight in the music folder
+            if a.dir == ".":  # tracks straight in the music folder
                 inside = rel
             elif rel.startswith(a.dir + "/"):
-                inside = rel[len(a.dir) + 1:]
+                inside = rel[len(a.dir) + 1 :]
             else:
-                continue                                  # not inside the album's folder: never offered
+                continue  # not inside the album's folder: never offered
             full = lib.full(rel)
             try:
                 files.append(Offered(_shown(inside), full, os.path.getsize(full)))
@@ -779,13 +886,20 @@ def album_json(aid: str, a: Album, files: list[Offered], colour: str = "") -> di
     tracks = {_shown(t.path): t for t in a.tracks}
     top = "" if a.dir == "." else _shown(a.dir) + "/"
     return {
-        "id": aid, "artist": a.artist, "title": a.title,
+        "id": aid,
+        "artist": a.artist,
+        "title": a.title,
         # the phone refuses "." as a folder; a received album's folder as it was sent (Artist/Album)
         "dir": _shown(a.dir.removeprefix(RECEIVED + "/")) if top else _folder_name(a.title) or "Album",
         "files": [{"path": f.path, "size": f.size} for f in files],
-        "year": a.year, "quality": a.quality, "format": a.fmt,
-        "tracks": [{"path": f.path, "title": tracks[k].title, "dur": round(tracks[k].dur, 2)}
-                   for f in files if (k := top + f.path) in tracks],
+        "year": a.year,
+        "quality": a.quality,
+        "format": a.fmt,
+        "tracks": [
+            {"path": f.path, "title": tracks[k].title, "dur": round(tracks[k].dur, 2)}
+            for f in files
+            if (k := top + f.path) in tracks
+        ],
         # where it came from and what the quality check found, as desktop flacmn sends them (the phone's labels.dart)
         **({"origin": a.origin} if a.origin else {}),
         # the cover's colour, picked as desktop flacmn and the phone pick it, so the phone washes the album at once;
@@ -806,6 +920,7 @@ def _folder_name(s: str) -> str:
 class AwayServer(ThreadingHTTPServer):
     """HTTPS on IPv6 and IPv4 at once where the system allows it. The TLS handshake runs in each connection's own
     thread, so a slow or broken client can't hold up the others."""
+
     daemon_threads = True
 
     def __init__(self, port: int, handler_cls, context: ssl.SSLContext, host: str = "::"):
@@ -849,10 +964,22 @@ def on_home_network(address: str) -> bool:
 
 
 class PhoneServer:
-    def __init__(self, lib: Library, pairings: Pairings, port: int = 8780, host: str = "0.0.0.0",
-                 advertise: bool = True, say=print, away_port: int | None = None, opener: Opener | None = None,
-                 room_port: int | None = None, received_dir: str | None = None, mpd: dict | None = None,
-                 name: str | None = None, kind: str = "deck"):
+    def __init__(
+        self,
+        lib: Library,
+        pairings: Pairings,
+        port: int = 8780,
+        host: str = "0.0.0.0",
+        advertise: bool = True,
+        say=print,
+        away_port: int | None = None,
+        opener: Opener | None = None,
+        room_port: int | None = None,
+        received_dir: str | None = None,
+        mpd: dict | None = None,
+        name: str | None = None,
+        kind: str = "deck",
+    ):
         """away_port None: home only. With it, the encrypted away port is opened too, and `opener` (router.Opener,
         made here if not given) keeps it open on the router. room_port: room tuning's service (piplayer.room), told
         to the phone in /phone/info so it needn't look for it; the two share the pairings file. received_dir: albums
@@ -864,23 +991,24 @@ class PhoneServer:
         self.lib, self.pairings, self.advertise, self.say = lib, pairings, advertise, say
         self.received_dir = os.path.abspath(os.path.expanduser(received_dir)) if received_dir else None
         self.mpd = mpd
-        self.on_library = None                            # called with each library read again here (the verifier)
-        self._receiving: set[str] = set()                 # files being written now
+        self.on_library = None  # called with each library read again here (the verifier)
+        self._receiving: set[str] = set()  # files being written now
         self._reread = threading.Lock()
         self.name = player_name(name)
-        self.remote = None                                # the phone as a remote (remote.py), with MPD only
+        self.remote = None  # the phone as a remote (remote.py), with MPD only
         if mpd is not None:
             from .remote import Remote
+
             self.remote = Remote(self, mpd)
-        self.timing = True                                # a line in the log per song sent (where the time goes)
+        self.timing = True  # a line in the log per song sent (where the time goes)
         self.idle = IDLE
         self.offer = offer(lib)
         self.transcoder = Transcoder(os.path.join(os.path.dirname(pairings.path) or ".", "transcoded"))
-        self.plays: PhonePlays | None = None              # the phone's streamed plays, set by main (beside the cache)
+        self.plays: PhonePlays | None = None  # the phone's streamed plays, set by main (beside the cache)
         self.playlists = Playlists(os.path.join(os.path.dirname(pairings.path) or ".", "playlists.json"))
-        self.chosen = Chosen(os.path.join(os.path.dirname(pairings.path) or ".", COLOURS))   # colours.py
+        self.chosen = Chosen(os.path.join(os.path.dirname(pairings.path) or ".", COLOURS))  # colours.py
         self.code, self.wrong = "", 0
-        self.waits, self.closed_until = 0, 0.0           # wrong-code bursts so far, and no pairing before this
+        self.waits, self.closed_until = 0, 0.0  # wrong-code bursts so far, and no pairing before this
         self.code_file = os.path.join(os.path.dirname(pairings.path) or ".", CODE_FILE)
         self._lock = threading.Lock()
         self.httpd = ThreadingHTTPServer((host, port), handler(self, away=False))
@@ -898,27 +1026,33 @@ class PhoneServer:
             ctx.load_cert_chain(crt, key)
             with open(crt) as f:
                 self.cert_sha256 = hashlib.sha256(ssl.PEM_cert_to_DER_cert(f.read())).hexdigest()
-            self.away_httpd = AwayServer(away_port, handler(self, away=True), ctx,
-                                         host="::" if host == "0.0.0.0" else host)
+            self.away_httpd = AwayServer(
+                away_port, handler(self, away=True), ctx, host="::" if host == "0.0.0.0" else host
+            )
             self.away_port = self.away_httpd.server_address[1]
             if self.opener is None:
                 self.opener = Opener(self.away_port, (lan_addresses() or [None])[0])
         self.new_code()
 
     def away(self) -> dict:
-        """What the phone keeps to reach the player away from home, and the owner's explanation."""
+        """What the phone keeps to reach the player away from home, and an explanation in plain words."""
         if self.opener is None:
-            return {"status": "off", "public": None, "ipv6": None, "port": None,
-                    "message": "Away from home off"}
+            return {"status": "off", "public": None, "ipv6": None, "port": None, "message": "Away from home off"}
         return {**self.opener.reach.to_json(), "port": self.away_port, "tailnet": tailnet_addresses()}
 
     def info(self, away: bool = False) -> dict:
-        out = {"id": self.pairings.player_id(), "name": self.name, "kind": self.kind, "cert_sha256": self.cert_sha256,
-               "away": self.away(), "formats": self.transcoder.formats,
-               **({"room": {"port": self.room_port}} if self.room_port else {})}
-        if self.received_dir and not away:                # albums are sent at home only
+        out = {
+            "id": self.pairings.player_id(),
+            "name": self.name,
+            "kind": self.kind,
+            "cert_sha256": self.cert_sha256,
+            "away": self.away(),
+            "formats": self.transcoder.formats,
+            **({"room": {"port": self.room_port}} if self.room_port else {}),
+        }
+        if self.received_dir and not away:  # albums are sent at home only
             out["receive"] = {"free": self.free()}
-        if self.remote and not away:                      # the phone's remote, at home only (remote.py)
+        if self.remote and not away:  # the phone's remote, at home only (remote.py)
             out["remote"] = True
         return out
 
@@ -927,7 +1061,7 @@ class PhoneServer:
     def free(self) -> int:
         """Bytes an album may still take on the SD card: what's free less RESERVE."""
         p = self.received_dir or "."
-        while not os.path.isdir(p) and os.path.dirname(p) != p:      # received_dir is made with the first file
+        while not os.path.isdir(p) and os.path.dirname(p) != p:  # received_dir is made with the first file
             p = os.path.dirname(p)
         try:
             return max(0, shutil.disk_usage(p).free - RESERVE)
@@ -972,7 +1106,7 @@ class PhoneServer:
                 self.on_library(lib)
         if self.mpd is not None:
             # the whole received folder, not the album's path: when "received" isn't in MPD's database yet (it was
-            # empty), MPD looks for the album's folders at its top and fails (seen on the owner's deck, MPD 0.24)
+            # empty), MPD looks for the album's folders at its top and fails (seen with MPD 0.24)
             uri = self.mpd.get("received_uri", "received")
             threading.Thread(target=mpd_update, args=(self.mpd, uri), daemon=True, name="mpd-update").start()
         return len(self.offer)
@@ -982,15 +1116,13 @@ class PhoneServer:
         if os.path.islink(base) or not os.path.isdir(base):
             raise Refused(404, "that isn't an album sent to this deck")
         shutil.rmtree(base)
-        try:
-            os.rmdir(os.path.dirname(base))               # the artist's folder, if that was their last album
-        except OSError:
-            pass
+        with contextlib.suppress(OSError):
+            os.rmdir(os.path.dirname(base))  # the artist's folder, if that was their last album
         self.say(f"phone: deleted the received album {album}")
 
     def new_code(self) -> str:
         self.code, self.wrong = f"{secrets.randbelow(10**6):06d}", 0
-        try:                                              # for the deck's screen; only this user may read it
+        try:  # for the deck's screen; only this user may read it
             os.makedirs(os.path.dirname(self.code_file) or ".", exist_ok=True)
             tmp = f"{self.code_file}.tmp"
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -1006,9 +1138,9 @@ class PhoneServer:
         return max(0, int(self.closed_until - time.monotonic() + 0.999))
 
     def pair(self, code: str, device: str) -> dict | None:
-        code = "".join(ch for ch in code if ch in "0123456789")     # not isdigit(): "²" isn't one to compare
+        code = "".join(ch for ch in code if ch in "0123456789")  # not isdigit(): "²" isn't one to compare
         with self._lock:
-            if self.wait():                                # guessing slowed: not even the right code, for now
+            if self.wait():  # guessing slowed: not even the right code, for now
                 return None
             if not secrets.compare_digest(code, self.code):
                 self.wrong += 1
@@ -1017,12 +1149,13 @@ class PhoneServer:
                     self.waits += 1
                     self.closed_until = time.monotonic() + secs
                     self.new_code()
-                    self.say(f"phone: {WRONG_CODES} wrong codes; no pairing for {secs} s, then the new code is "
-                             f"{self.code}")
+                    self.say(
+                        f"phone: {WRONG_CODES} wrong codes; no pairing for {secs} s, then the new code is {self.code}"
+                    )
                 return None
             self.waits = 0
             token = self.pairings.add(device)
-            self.new_code()                               # each code pairs one phone
+            self.new_code()  # each code pairs one phone
         self.say(f"phone: paired {device}; the code for the next phone is {self.code}")
         return {"token": token, **self.info()}
 
@@ -1048,7 +1181,7 @@ class PhoneServer:
                 top = "" if a.dir == "." else _shown(a.dir) + "/"
                 tracks = {_shown(t.path): t.path for t in a.tracks}
                 for f in files:
-                    if (t := tracks.get(top + f.path)):
+                    if t := tracks.get(top + f.path):
                         songs[f"{j['dir']}/{f.path}"] = t
             self._songs = songs
         return songs.get(f"{dir}/{path}")
@@ -1090,7 +1223,7 @@ class PhoneServer:
                 return
 
     def _register(self) -> None:
-        # kind=deck: the phone tells a deck from desktop flacmn by it, now the name is the owner's own (2026-11-10)
+        # kind=deck: the phone tells a deck from desktop flacmn by it, since the name is the machine's own
         txt = [f"id={self.pairings.player_id()}", f"name={self.name}", f"kind={self.kind}"]
         if shutil.which("avahi-publish-service"):
             cmd = ["avahi-publish-service", self.name, SERVICE, str(self.port), *txt]
@@ -1099,8 +1232,10 @@ class PhoneServer:
         elif self._zeroconf(txt):
             return
         else:
-            self.say("phone: Bonjour isn't available here (on the Pi: sudo apt install avahi-utils; elsewhere: "
-                     "pip install zeroconf); type the address into the phone instead")
+            self.say(
+                "phone: Bonjour isn't available here (on the Pi: sudo apt install avahi-utils; elsewhere: "
+                "pip install zeroconf); type the address into the phone instead"
+            )
             return
         try:
             self._bonjour = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1117,14 +1252,19 @@ class PhoneServer:
         try:
             addrs = [socket.inet_aton(ip) for ip in lan_addresses()]
             props = dict(t.split("=", 1) for t in txt)
-            info = ServiceInfo(f"{SERVICE}.local.", f"{self.name}.{SERVICE}.local.", port=self.port,
-                               properties=props, addresses=addrs or None,
-                               server=f"{socket.gethostname().split('.')[0]}.local.")
+            info = ServiceInfo(
+                f"{SERVICE}.local.",
+                f"{self.name}.{SERVICE}.local.",
+                port=self.port,
+                properties=props,
+                addresses=addrs or None,
+                server=f"{socket.gethostname().split('.')[0]}.local.",
+            )
             zc = Zeroconf()
             zc.register_service(info, allow_name_change=True)
             self._zc = (zc, info)
             return True
-        except Exception as e:                            # noqa: BLE001 (a network without multicast, a name clash)
+        except Exception as e:  # noqa: BLE001 (a network without multicast, a name clash)
             self.say(f"phone: Bonjour didn't start ({e}); type the address into the phone instead")
             return True
 
@@ -1135,13 +1275,11 @@ class PhoneServer:
             try:
                 zc.unregister_service(info)
                 zc.close()
-            except Exception:                             # noqa: BLE001
+            except Exception:  # shutting down: the record or the socket may already be gone, and nothing can be done
                 pass
             self._zc = None
-        try:
+        with contextlib.suppress(OSError):
             os.remove(self.code_file)
-        except OSError:
-            pass
         if self._bonjour:
             self._bonjour.terminate()
             self._bonjour = None
@@ -1186,17 +1324,17 @@ def parse_range(header: str | None, size: int) -> tuple[int, int] | None | bool:
 
 def handler(srv: PhoneServer, away: bool):
     class H(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"                    # keep-alive, which AVPlayer and ExoPlayer expect
+        protocol_version = "HTTP/1.1"  # keep-alive, which AVPlayer and ExoPlayer expect
 
         def log_message(self, *a):
             pass
 
         def setup(self):
-            self.timeout = srv.idle                       # a phone gone without closing doesn't hold a thread
+            self.timeout = srv.idle  # a phone gone without closing doesn't hold a thread
             super().setup()
 
         def body(self) -> bytes | None:
-            """The request's body, by its length or chunked (the phone sent its bodies chunked until 2026-10-29);
+            """The request's body, by its length or chunked (older phones send chunked bodies);
             None when it's too big or its length makes no sense."""
             if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
                 out = b""
@@ -1208,11 +1346,11 @@ def handler(srv: PhoneServer, away: bool):
                     if n < 0 or len(out) + n > MAX_BODY:
                         return None
                     if n == 0:
-                        while self.rfile.readline(1000).strip():     # trailers, then the blank line
+                        while self.rfile.readline(1000).strip():  # trailers, then the blank line
                             pass
                         return out
                     out += self.rfile.read(n)
-                    self.rfile.readline(10)                          # the chunk's CRLF
+                    self.rfile.readline(10)  # the chunk's CRLF
             try:
                 n = int(self.headers.get("Content-Length") or 0)
             except ValueError:
@@ -1246,47 +1384,61 @@ def handler(srv: PhoneServer, away: bool):
             return False
 
         def do_POST(self):
-            raw = self.body()                                 # read first, even to refuse: left unread, it was
-            if raw is None:                                   # taken for the next request on the connection
-                self.close_connection = True                  # what's left of it can't be told from a request
+            raw = self.body()  # read first, even to refuse: left unread, it was
+            if raw is None:  # taken for the next request on the connection
+                self.close_connection = True  # what's left of it can't be told from a request
                 return self.json(413, {"detail": "that request is too big"})
             if not self.allowed():
                 return
             url = urllib.parse.urlparse(self.path)
-            if url.path == "/phone/plays":                    # at home and away (phonesync.py)
-                if not self.authorised():
-                    return
-                try:
-                    plays = json.loads(raw or b"{}").get("plays") or []
-                except (ValueError, AttributeError):
-                    return self.json(400, {"detail": "not JSON"})
-                dev = srv.device(self.headers.get("Authorization", "")) or "A phone"
-                return self.json(200, {"added": srv.add_plays(dev, plays if isinstance(plays, list) else [])})
+            if url.path == "/phone/plays":  # at home and away (phonesync.py)
+                return self.post_plays(raw)
             if away:
                 return self.json(403, {"detail": "pairing works on the home network only"})
             try:
                 body = json.loads(raw or b"{}")
             except ValueError:
                 return self.json(400, {"detail": "not JSON"})
-            if url.path == "/phone/remote":
-                return self.remote(body if isinstance(body, dict) else None)
-            if url.path == "/phone/receive/done" and isinstance(body, dict):
-                return self.receive(url, "DONE", body)
-            if url.path == "/phone/colours" and isinstance(body, dict):      # colours chosen on desktop flacmn
-                if not self.authorised():
-                    return
-                n = srv.chosen.put(body.get("colours"))
-                srv.say(f"phone: {n} album colours from the computer")
-                return self.json(200, {"ok": True, "colours": n})
-            if url.path != "/phone/pair" or not isinstance(body, dict):
+            route = self.POST.get(url.path)
+            if route is None or not (isinstance(body, dict) or url.path == "/phone/remote"):
                 return self.json(404, {"detail": "not found"})
+            route(self, url, body if isinstance(body, dict) else None)
+
+        def post_plays(self, raw: bytes):
+            if not self.authorised():
+                return
+            try:
+                plays = json.loads(raw or b"{}").get("plays") or []
+            except (ValueError, AttributeError):
+                return self.json(400, {"detail": "not JSON"})
+            dev = srv.device(self.headers.get("Authorization", "")) or "A phone"
+            return self.json(200, {"added": srv.add_plays(dev, plays if isinstance(plays, list) else [])})
+
+        def post_remote(self, url, body: dict | None):
+            return self.remote(body)
+
+        def post_receive_done(self, url, body: dict):
+            return self.receive(url, "DONE", body)
+
+        def post_colours(self, url, body: dict):  # colours chosen on desktop flacmn
+            if not self.authorised():
+                return
+            n = srv.chosen.put(body.get("colours"))
+            srv.say(f"phone: {n} album colours from the computer")
+            return self.json(200, {"ok": True, "colours": n})
+
+        def post_pair(self, url, body: dict):
             ok = srv.pair(str(body.get("code", "")), str(body.get("device") or "A phone")[:80])
             if ok:
                 return self.json(200, ok)
             if wait := srv.wait():
-                return self.reply(429, json.dumps({"detail": f"too many wrong codes: try again in {wait} s, with the "
-                                                             f"new code the player shows"}).encode(),
-                                  extra={"Retry-After": str(wait)})
+                return self.reply(
+                    429,
+                    json.dumps(
+                        {"detail": f"too many wrong codes: try again in {wait} s, with the new code the player shows"}
+                    ).encode(),
+                    extra={"Retry-After": str(wait)},
+                )
             return self.json(401, {"detail": "wrong pairing code"})
 
         def remote(self, body: dict | None = None):
@@ -1298,6 +1450,7 @@ def handler(srv: PhoneServer, away: bool):
             if srv.remote is None:
                 return self.json(404, {"detail": "this Deck has no player to control"})
             from .remote import RemoteError
+
             try:
                 return self.json(200, srv.remote.state() if self.command == "GET" else srv.remote.do(body or {}))
             except RemoteError as e:
@@ -1309,12 +1462,12 @@ def handler(srv: PhoneServer, away: bool):
         # -- receiving albums (docs/receive-albums.md)
 
         def parse_request(self):
-            self.expect = False                           # the sender waits for "100 Continue" before the body
+            self.expect = False  # the sender waits for "100 Continue" before the body
             return super().parse_request()
 
         def handle_expect_100(self):
-            self.expect = True                            # sent only once the file is taken (go_on), so a refused
-            return True                                   # one's body is never sent
+            self.expect = True  # sent only once the file is taken (go_on), so a refused
+            return True  # one's body is never sent
 
         def go_on(self):
             if self.expect:
@@ -1350,36 +1503,49 @@ def handler(srv: PhoneServer, away: bool):
 
         def do_PUT(self):
             url = urllib.parse.urlparse(self.path)
-            if url.path == "/phone/playlists":
-                raw = self.body()
-                if raw is None:
-                    self.close_connection = True
-                    return self.json(413, {"detail": "that request is too big"})
-                if not self.allowed() or not self.authorised():
-                    return
-                try:
-                    theirs = json.loads(raw or b"{}").get("playlists") or []
-                except (ValueError, AttributeError):
-                    return self.json(400, {"detail": "not JSON"})
-                return self.json(200, {"playlists": srv.playlists.merge(theirs if isinstance(theirs, list) else [])})
-            if url.path != "/phone/receive":
+            route = self.PUT.get(url.path)
+            if route is None:
                 return self.answer_unread(404, {"detail": "not found"})
+            route(self, url)
+
+        def put_playlists(self, url):
+            raw = self.body()
+            if raw is None:
+                self.close_connection = True
+                return self.json(413, {"detail": "that request is too big"})
+            if not self.allowed() or not self.authorised():
+                return
+            try:
+                theirs = json.loads(raw or b"{}").get("playlists") or []
+            except (ValueError, AttributeError):
+                return self.json(400, {"detail": "not JSON"})
+            return self.json(200, {"playlists": srv.playlists.merge(theirs if isinstance(theirs, list) else [])})
+
+        def put_receive(self, url):
             self.receive(url, "PUT")
 
         def do_DELETE(self):
             url = urllib.parse.urlparse(self.path)
-            if url.path in ("/phone/phones", "/phone/pair"):  # unpair a lost phone, or this one (at home and away)
-                if not self.allowed() or not self.authorised():
-                    return
-                tok = srv.token(self.headers.get("Authorization", ""))
-                pid = (urllib.parse.parse_qs(url.query).get("id", [""])[0] if url.path == "/phone/phones"
-                       else srv.pairings.phone_id(tok) or "")
-                if not srv.pairings.remove(pid):
-                    return self.json(404, {"detail": "no phone paired by that id"})
-                srv.say(f"phone: unpaired a phone ({pid})")
-                return self.json(200, {"ok": True})
-            if url.path != "/phone/receive":
+            route = self.DELETE.get(url.path)
+            if route is None:
                 return self.answer_unread(404, {"detail": "not found"})
+            route(self, url)
+
+        def delete_phone(self, url):  # unpair a lost phone, or this one (at home and away)
+            if not self.allowed() or not self.authorised():
+                return
+            tok = srv.token(self.headers.get("Authorization", ""))
+            pid = (
+                urllib.parse.parse_qs(url.query).get("id", [""])[0]
+                if url.path == "/phone/phones"
+                else srv.pairings.phone_id(tok) or ""
+            )
+            if not srv.pairings.remove(pid):
+                return self.json(404, {"detail": "no phone paired by that id"})
+            srv.say(f"phone: unpaired a phone ({pid})")
+            return self.json(200, {"ok": True})
+
+        def delete_receive(self, url):
             self.receive(url, "DELETE")
 
         def receive(self, url, what: str, body: dict | None = None):
@@ -1445,7 +1611,7 @@ def handler(srv: PhoneServer, away: bool):
                     os.makedirs(os.path.dirname(target), exist_ok=True)
                 except OSError:
                     raise Refused(409, "a file is in the way of that folder")
-                srv.inside(target)                        # again, now the folders are there
+                srv.inside(target)  # again, now the folders are there
                 self.go_on()
                 return self.write(target, n)
             finally:
@@ -1460,7 +1626,7 @@ def handler(srv: PhoneServer, away: bool):
                     while left:
                         try:
                             chunk = self.rfile.read(min(RECV_CHUNK, left))
-                        except OSError:                   # silent for IDLE seconds, or gone
+                        except OSError:  # silent for IDLE seconds, or gone
                             chunk = b""
                         if not chunk:
                             self.close_connection = True
@@ -1469,92 +1635,100 @@ def handler(srv: PhoneServer, away: bool):
                         f.write(chunk)
                         left -= len(chunk)
                     f.flush()
-                    os.fsync(f.fileno())                  # on the SD card before it's called received
+                    os.fsync(f.fileno())  # on the SD card before it's called received
                 try:
-                    os.link(part, target)                 # fails if the file is there: nothing is written over
+                    os.link(part, target)  # fails if the file is there: nothing is written over
                 except FileExistsError:
                     return self.fail(Refused(409, "the file arrived from elsewhere meanwhile"))
-                except OSError:                           # a file system without hard links
+                except OSError:  # a file system without hard links
                     if os.path.exists(target):
                         return self.fail(Refused(409, "the file arrived from elsewhere meanwhile"))
                     os.rename(part, target)
-                os.chmod(target, 0o644)                   # MPD (its own user) reads it
-            except OSError as e:                          # the card full after all, or failing
+                os.chmod(target, 0o644)  # MPD (its own user) reads it
+            except OSError as e:  # the card full after all, or failing
                 err = {"error": f"the deck couldn't write the file: {e.strerror}", "free": srv.free()}
-                if left:                                  # the rest of the body is still coming
+                if left:  # the rest of the body is still coming
                     return self.answer_unread(507, err, drain=False)
                 return self.json(507, err)
             finally:
-                try:
+                with contextlib.suppress(OSError):
                     os.remove(part)
-                except OSError:
-                    pass
             self.json(201, {"ok": True})
 
         def do_GET(self):
             if not self.allowed():
                 return
             url = urllib.parse.urlparse(self.path)
-            if url.path == "/phone/info":
-                if self.authorised():
-                    self.json(200, srv.info(away))
+            route = self.GET.get(url.path)
+            if route is None:
+                return self.json(404, {"detail": "not found"})
+            route(self, url)
+
+        def get_info(self, url):
+            if self.authorised():
+                self.json(200, srv.info(away))
+
+        def get_receive(self, url):
+            return self.receive(url, "GET")
+
+        def get_phones(self, url):  # the phones paired, for Remove (a lost phone)
+            if self.authorised():
+                mine = srv.pairings.phone_id(srv.token(self.headers.get("Authorization", "")))
+                self.json(200, {"phones": [{**p, "you": p["id"] == mine} for p in srv.pairings.phones()]})
+
+        def get_playlists(self, url):
+            if self.authorised():
+                self.json(200, {"playlists": srv.playlists.all()})
+
+        def get_remote(self, url):
+            return self.remote()
+
+        def get_albums(self, url):
+            if self.authorised():
+                body = json.dumps(
+                    {"albums": [album_json(i, a, fs, srv.chosen.colour(a)) for i, (a, fs) in srv.offer.items()]}
+                ).encode()
+                if len(body) > GZIP_OVER and accepts_gzip(self.headers.get("Accept-Encoding", "")):
+                    import gzip
+
+                    self.reply(
+                        200, gzip.compress(body, 6), extra={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"}
+                    )
+                else:
+                    self.reply(200, body, extra={"Vary": "Accept-Encoding"})
+
+        def get_file(self, url):
+            if not self.authorised():
                 return
-            if url.path == "/phone/receive":
-                return self.receive(url, "GET")
-            if url.path == "/phone/phones":                   # the phones paired, for Remove (a lost phone)
-                if self.authorised():
-                    mine = srv.pairings.phone_id(srv.token(self.headers.get("Authorization", "")))
-                    self.json(200, {"phones": [{**p, "you": p["id"] == mine} for p in srv.pairings.phones()]})
-                return
-            if url.path == "/phone/playlists":
-                if self.authorised():
-                    self.json(200, {"playlists": srv.playlists.all()})
-                return
-            if url.path == "/phone/remote":
-                return self.remote()
-            if url.path == "/phone/albums":
-                if self.authorised():
-                    body = json.dumps({"albums": [album_json(i, a, fs, srv.chosen.colour(a))
-                                                  for i, (a, fs) in srv.offer.items()]}).encode()
-                    if len(body) > GZIP_OVER and accepts_gzip(self.headers.get("Accept-Encoding", "")):
-                        import gzip
-                        self.reply(200, gzip.compress(body, 6), extra={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
-                    else:
-                        self.reply(200, body, extra={"Vary": "Accept-Encoding"})
-                return
-            if url.path == "/phone/file":
-                if not self.authorised():
-                    return
-                q = urllib.parse.parse_qs(url.query)
-                f = srv.file(q.get("album", [""])[0], q.get("path", [""])[0])
-                if f is None:
-                    return self.json(404, {"detail": "not on offer"})
-                fmt = q.get("format", [""])[0]
-                timing = {"start": time.monotonic()}
-                if not fmt:
-                    self.send_file(f, timing=timing)
-                    return self.say_timing(f, fmt, timing)
-                if fmt not in srv.transcoder.formats:
-                    return self.json(400, {"detail": f"{fmt} not supported"})
-                files = srv.offer.get(q["album"][0], (None, []))[1]       # (the library may have been read again)
-                after = files[files.index(f) + 1:] if f in files else []
-                after = [x for x in after if not IMAGE.search(x.path)][:AHEAD]
-                if fmt in LIVE and self.command == "GET" and not self.headers.get("Range"):
-                    return self.send_live(f, fmt, after, timing)
-                try:
-                    copy = srv.transcoder.get(f, fmt, alive=self.waiting, timing=timing)
-                except Gone:
-                    self.close_connection = True              # the phone has gone on to another song
-                    timing["gone"] = True
-                    return self.say_timing(f, fmt, timing)
-                except OSError as e:
-                    srv.say(f"phone: couldn't make {fmt} of {f.full}: {e}")
-                    return self.json(500, {"detail": "conversion failed"})
-                # the next songs start converting while this one is sent (on another core), not after
-                srv.transcoder.ahead(after, fmt)
-                self.send_file(f, copy, timing=timing)
+            q = urllib.parse.parse_qs(url.query)
+            f = srv.file(q.get("album", [""])[0], q.get("path", [""])[0])
+            if f is None:
+                return self.json(404, {"detail": "not on offer"})
+            fmt = q.get("format", [""])[0]
+            timing = {"start": time.monotonic()}
+            if not fmt:
+                self.send_file(f, timing=timing)
                 return self.say_timing(f, fmt, timing)
-            self.json(404, {"detail": "not found"})
+            if fmt not in srv.transcoder.formats:
+                return self.json(400, {"detail": f"{fmt} not supported"})
+            files = srv.offer.get(q["album"][0], (None, []))[1]  # (the library may have been read again)
+            after = files[files.index(f) + 1 :] if f in files else []
+            after = [x for x in after if not IMAGE.search(x.path)][:AHEAD]
+            if fmt in LIVE and self.command == "GET" and not self.headers.get("Range"):
+                return self.send_live(f, fmt, after, timing)
+            try:
+                copy = srv.transcoder.get(f, fmt, alive=self.waiting, timing=timing)
+            except Gone:
+                self.close_connection = True  # the phone has gone on to another song
+                timing["gone"] = True
+                return self.say_timing(f, fmt, timing)
+            except OSError as e:
+                srv.say(f"phone: couldn't make {fmt} of {f.full}: {e}")
+                return self.json(500, {"detail": "conversion failed"})
+            # the next songs start converting while this one is sent (on another core), not after
+            srv.transcoder.ahead(after, fmt)
+            self.send_file(f, copy, timing=timing)
+            return self.say_timing(f, fmt, timing)
 
         def waiting(self) -> bool:
             """The phone is still waiting for the answer: its side of the connection isn't closed. (It sends nothing
@@ -1562,7 +1736,7 @@ def handler(srv: PhoneServer, away: bool):
             try:
                 if not select.select([self.connection], [], [], 0)[0]:
                     return True
-                if not away:                              # an empty read is the phone closing it
+                if not away:  # an empty read is the phone closing it
                     return socket.socket.recv(self.connection, 1, socket.MSG_PEEK | socket.MSG_DONTWAIT) != b""
                 # Under TLS the phone closing sends close_notify first, which is bytes to read (and under TLS 1.3
                 # looks like any other record), so it's read through TLS: empty once the phone has said it's closing.
@@ -1570,10 +1744,10 @@ def handler(srv: PhoneServer, away: bool):
                 try:
                     if self.connection.recv(1) == b"":
                         return False
-                    self.close_connection = True          # a byte of something it shouldn't have sent: last answer
+                    self.close_connection = True  # a byte of something it shouldn't have sent: last answer
                     return True
                 except ssl.SSLWantReadError:
-                    return True                           # part of a record
+                    return True  # part of a record
                 finally:
                     self.connection.settimeout(self.timeout)
             except BlockingIOError:
@@ -1593,7 +1767,7 @@ def handler(srv: PhoneServer, away: bool):
             except OSError as e:
                 srv.say(f"phone: couldn't make {fmt} of {f.full}: {e}")
                 return self.json(500, {"detail": "conversion failed"})
-            srv.transcoder.ahead(after, fmt)              # the next songs on another core, at low priority
+            srv.transcoder.ahead(after, fmt)  # the next songs on another core, at low priority
             if isinstance(got, str):
                 return self.send_file(f, got, timing=timing) or self.say_timing(f, fmt, timing)
             timing.update(live=True, size=0, range="", sent=0, whole=False)
@@ -1610,7 +1784,7 @@ def handler(srv: PhoneServer, away: bool):
                     timing["sent"] += len(data)
                 self.wfile.write(b"0\r\n\r\n")
                 timing["whole"] = True
-            except (OSError, Gone) as e:                  # the phone moved on, or ffmpeg failed: cut off
+            except (OSError, Gone) as e:  # the phone moved on, or ffmpeg failed: cut off
                 if isinstance(e, OSError) and e.args and str(e.args[0]).startswith("ffmpeg"):
                     srv.say(f"phone: couldn't make {fmt} of {f.full}: {e}")
                 self.close_connection = True
@@ -1628,8 +1802,10 @@ def handler(srv: PhoneServer, away: bool):
                 return
             parts = [f"phone: {'away' if away else 'home'} {self.command} {f.path} {fmt or 'original'}"]
             if t.get("live"):
-                parts.append(f"sent as made ({'joined, ' if t.get('joined') else ''}slot {t.get('slot', 0):.1f} s, "
-                             f"first bytes {t.get('first', 0):.1f} s, convert {t.get('convert', 0):.1f} s)")
+                parts.append(
+                    f"sent as made ({'joined, ' if t.get('joined') else ''}slot {t.get('slot', 0):.1f} s, "
+                    f"first bytes {t.get('first', 0):.1f} s, convert {t.get('convert', 0):.1f} s)"
+                )
             elif "slot" in t:
                 parts.append(f"slot {t['slot']:.1f} s, convert {t.get('convert', 0):.1f} s")
             elif fmt:
@@ -1638,8 +1814,10 @@ def handler(srv: PhoneServer, away: bool):
                 parts.append("phone moved on before it was sent")
             elif "sent" in t:
                 mb, secs = t["sent"] / 1e6, t["send"]
-                parts.append(f"{t['range']}{mb:.1f} of {t['size'] / 1e6:.1f} MB in {secs:.1f} s "
-                             f"({mb / secs if secs > 0 else 0:.1f} MB/s)")
+                parts.append(
+                    f"{t['range']}{mb:.1f} of {t['size'] / 1e6:.1f} MB in {secs:.1f} s "
+                    f"({mb / secs if secs > 0 else 0:.1f} MB/s)"
+                )
                 parts.append("whole" if t["whole"] else "phone closed it early")
             parts.append(f"total {time.monotonic() - t['start']:.1f} s")
             srv.say(", ".join(parts))
@@ -1658,7 +1836,7 @@ def handler(srv: PhoneServer, away: bool):
                 mtime = os.fstat(fh.fileno()).st_mtime_ns
                 marks = {"ETag": f'"{size}-{mtime}"', "Last-Modified": email.utils.formatdate(mtime / 1e9, usegmt=True)}
                 header = self.headers.get("Range")
-                if_range = self.headers.get("If-Range")       # the phone's part is of another version: all of it
+                if_range = self.headers.get("If-Range")  # the phone's part is of another version: all of it
                 if if_range and if_range not in marks.values():
                     header = None
                 rng = parse_range(header, size)
@@ -1666,8 +1844,15 @@ def handler(srv: PhoneServer, away: bool):
                     return self.reply(416, extra={"Content-Range": f"bytes */{size}", **marks})
                 start, end = rng or (0, size - 1)
                 name = (copy or f.path).lower()
-                ctype = ("audio/flac" if name.endswith(".flac") else "audio/mp4" if copy and name.endswith(".m4a")
-                         else "audio/aac" if copy and name.endswith(".aac") else "application/octet-stream")
+                ctype = (
+                    "audio/flac"
+                    if name.endswith(".flac")
+                    else "audio/mp4"
+                    if copy and name.endswith(".m4a")
+                    else "audio/aac"
+                    if copy and name.endswith(".aac")
+                    else "application/octet-stream"
+                )
                 self.send_response(206 if rng else 200)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(end - start + 1))
@@ -1684,21 +1869,40 @@ def handler(srv: PhoneServer, away: bool):
                 t = time.monotonic()
                 timing.update(size=size, range=f"from {start / 1e6:.1f} MB, " if start else "", sent=0, whole=False)
                 try:
-                    if not away:                          # the kernel copies it: no trip through Python (sendfile)
+                    if not away:  # the kernel copies it: no trip through Python (sendfile)
                         while left > 0 and (n := self.connection.sendfile(fh, fh.tell(), min(SLICE, left))):
                             left -= n
                             timing["sent"] += n
-                    while left > 0 and (chunk := fh.read(min(CHUNK, left))):      # TLS
+                    while left > 0 and (chunk := fh.read(min(CHUNK, left))):  # TLS
                         self.wfile.write(chunk)
                         left -= len(chunk)
                         timing["sent"] += len(chunk)
                     timing["whole"] = left == 0
-                except OSError:                           # the phone seeked or stopped: normal while streaming (over
-                    self.close_connection = True          # TLS an SSLError; a TimeoutError if it went silent)
+                except OSError:  # the phone seeked or stopped: normal while streaming (over
+                    self.close_connection = True  # TLS an SSLError; a TimeoutError if it went silent)
                 finally:
                     timing["send"] = time.monotonic() - t
                     if not away:
-                        timing["sent"] = fh.tell() - start       # sendfile moves it by what went, even when cut off
+                        timing["sent"] = fh.tell() - start  # sendfile moves it by what went, even when cut off
+
+    # path -> method, for each verb
+    H.GET = {
+        "/phone/info": H.get_info,
+        "/phone/receive": H.get_receive,
+        "/phone/phones": H.get_phones,
+        "/phone/playlists": H.get_playlists,
+        "/phone/remote": H.get_remote,
+        "/phone/albums": H.get_albums,
+        "/phone/file": H.get_file,
+    }
+    H.POST = {
+        "/phone/remote": H.post_remote,
+        "/phone/receive/done": H.post_receive_done,
+        "/phone/colours": H.post_colours,
+        "/phone/pair": H.post_pair,
+    }
+    H.PUT = {"/phone/playlists": H.put_playlists, "/phone/receive": H.put_receive}
+    H.DELETE = {"/phone/phones": H.delete_phone, "/phone/pair": H.delete_phone, "/phone/receive": H.delete_receive}
     return H
 
 
@@ -1708,10 +1912,15 @@ def main(argv=None):
     ap.add_argument("--config")
     ap.add_argument("--port", type=int, help="port to listen on (default 8780, from [phone] port)")
     ap.add_argument("--rescan", action="store_true", help="ignore the library cache and read every album again")
-    ap.add_argument("--check", action="store_true", help="say whether phones can reach this player away from home, "
-                                                          "then quit")
-    ap.add_argument("--server", action="store_true", help="run as a streaming server on an always-on computer, not a "
-                                                           "deck (no MPD or room tuning; kind = \"server\" in the config)")
+    ap.add_argument(
+        "--check", action="store_true", help="say whether phones can reach this player away from home, then quit"
+    )
+    ap.add_argument(
+        "--server",
+        action="store_true",
+        help="run as a streaming server on an always-on computer, not a "
+        'deck (no MPD or room tuning; kind = "server" in the config)',
+    )
     ap.add_argument("--phones", action="store_true", help="list the paired phones, then quit")
     ap.add_argument("--unpair", metavar="ID", help="unpair a phone (a lost one) by the id --phones shows, then quit")
     a = ap.parse_args(argv)
@@ -1728,46 +1937,60 @@ def main(argv=None):
             print(f"{p['id']}  {p['device']}  (paired {when})")
         return
     if a.check:
-        op = Opener(ph["away_port"], (lan_addresses() or [None])[0], ph["away_address"], public_port=ph["away_public_port"])
+        op = Opener(
+            ph["away_port"], (lan_addresses() or [None])[0], ph["away_address"], public_port=ph["away_public_port"]
+        )
         r = op.check()
         op.close()
         print(r.message)
         if r.ipv6:
-            print(f"This player also has an IPv6 address ({r.ipv6}); phones on IPv6 networks may reach it there "
-                  f"if your router lets them.")
+            print(
+                f"This player also has an IPv6 address ({r.ipv6}); phones on IPv6 networks may reach it there "
+                f"if your router lets them."
+            )
         return
     root = os.path.abspath(os.path.expanduser(a.music or cfg["music_dir"]))
     if server and not a.music and cfg["music_dir"] == config.DEFAULTS["music_dir"] and not os.path.isdir(root):
-        root = os.path.abspath(os.path.expanduser("~/Music"))      # a computer's usual music folder
-    received = os.path.abspath(os.path.expanduser(cfg["received_dir"]))     # albums sent to the deck
+        root = os.path.abspath(os.path.expanduser("~/Music"))  # a computer's usual music folder
+    received = os.path.abspath(os.path.expanduser(cfg["received_dir"]))  # albums sent to the deck
     if not os.path.isdir(root):
         print(f"piplayer.phone: no music folder at {root} yet; albums sent to the deck are offered", flush=True)
     cache = os.path.join(os.path.expanduser(cfg["cache_dir"]), "library.json")
     if a.rescan and os.path.exists(cache):
         os.remove(cache)
     print(f"piplayer.phone: reading {root} and {received}", flush=True)
-    watch = DriveWatch(root, cache, received=received)    # looks now, so a drive mounted during the scan is noticed
+    watch = DriveWatch(root, cache, received=received)  # looks now, so a drive mounted during the scan is noticed
     lib = Library.scan(root, cache, received=received)
     verifier = Verifier(os.path.join(os.path.dirname(cache), "verify.json"))
-    verifier.start(lib, lib.sigs)                         # "verified" for the phone
-    say = lambda s: print(s, flush=True)              # noqa: E731
+    verifier.start(lib, lib.sigs)  # "verified" for the phone
+    say = lambda s: print(s, flush=True)  # noqa: E731
     away = ph["away"]
     name = cfg.get("name")
     if server and (not name or name == config.DEFAULTS["name"]):
-        name = computer_name()                            # a server shows by the computer's own name
-    srv = PhoneServer(lib, Pairings(ph["pairings"]), a.port or ph["port"], say=say,
-                      away_port=ph["away_port"] if away else None,
-                      opener=Opener(ph["away_port"], (lan_addresses() or [None])[0], ph["away_address"],
-                                    public_port=ph["away_public_port"])
-                      if away else None, received_dir=received, mpd=None if server else cfg["mpd"], name=name,
-                      room_port=int(cfg["room"]["port"]) if not server and not cfg["room"].get("pairings") else None,
-                      kind="server" if server else "deck")
+        name = computer_name()  # a server shows by the computer's own name
+    srv = PhoneServer(
+        lib,
+        Pairings(ph["pairings"]),
+        a.port or ph["port"],
+        say=say,
+        away_port=ph["away_port"] if away else None,
+        opener=Opener(
+            ph["away_port"], (lan_addresses() or [None])[0], ph["away_address"], public_port=ph["away_public_port"]
+        )
+        if away
+        else None,
+        received_dir=received,
+        mpd=None if server else cfg["mpd"],
+        name=name,
+        room_port=int(cfg["room"]["port"]) if not server and not cfg["room"].get("pairings") else None,
+        kind="server" if server else "deck",
+    )
     srv.plays = PhonePlays(os.path.join(os.path.dirname(cache), "phone-plays.json"))
     srv.on_library = lambda fresh: verifier.start(fresh, fresh.sigs)
     srv.start()
-    watch.start()                                         # the drive mounted after the service started, albums added
+    watch.start()  # the drive mounted after the service started, albums added
     addrs = ", ".join(f"{ip}:{srv.port}" for ip in lan_addresses()) or f"port {srv.port}"
-    say(f"piplayer.phone: {len(srv.offer)} albums, as \"{srv.name}\" at {addrs}")
+    say(f'piplayer.phone: {len(srv.offer)} albums, as "{srv.name}" at {addrs}')
     say(f"piplayer.phone: on the phone: flacmn, Settings > Devices > Add a device; the code is {srv.code}")
     try:
         while True:

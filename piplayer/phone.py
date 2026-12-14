@@ -1991,7 +1991,8 @@ def main(argv=None):
     watch.start()  # the drive mounted after the service started, albums added
     addrs = ", ".join(f"{ip}:{srv.port}" for ip in lan_addresses()) or f"port {srv.port}"
     say(f'piplayer.phone: {len(srv.offer)} albums, as "{srv.name}" at {addrs}')
-    say(f"piplayer.phone: on the phone: flacmn, Settings > Devices > Add a device; the code is {srv.code}")
+    for line in config.pairing_lines(srv.name, srv.code, addrs):
+        say(line)
     try:
         while True:
             time.sleep(1)

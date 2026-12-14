@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import subprocess
@@ -16,11 +17,29 @@ from .look import (
 )
 
 from . import layout
+from .config import PAIR_SENTENCE, spaced_code
 from .layout import H
 
 
 class HomeMixin:
     """Home, and what hangs off it: switching off, room correction, the pairing code. (mixed into ui.App)"""
+
+    def draw_pair(self, t):
+        """Pair a device: the deck's name, the code large, the address, and what to do with them. Plain text."""
+        g = self.g
+        ink = self.ground_ink()
+        y0 = self.head("Pair a device")
+        g.hline(0, layout.W, y0 - 1, ink.line)
+        code = self.pairing_code()
+        if not code:
+            g.text("The phone service isn't running", layout.W / 2, H / 2, 15, ink.ink, align="center")
+            return
+        cx = layout.W / 2
+        g.text(self.name.strip() or "Deck", cx, y0 + 34, 18, ink.ink, bold=True, align="center", maxw=layout.W - 40)
+        g.text(spaced_code(code), cx, y0 + 98, 64, ink.ink, bold=True, align="center")
+        if addr := self.address():
+            g.text(addr, cx, y0 + 160, 16, ink.ink2, align="center", maxw=layout.W - 40)
+        g.text(PAIR_SENTENCE, cx, y0 + 200, 14, ink.ink, align="center", maxw=layout.W - 40)
 
     def draw_off_failed(self):
         """Switching off failed: said large on Home for a while, so nobody unplugs a running Pi."""
@@ -48,6 +67,18 @@ class HomeMixin:
         except (OSError, ValueError):
             pass
         return self._code
+
+    def paired(self) -> bool:
+        """A phone is paired (phones.json lists one); read at most every 2 s. False when the file can't be read."""
+        now = time.monotonic()
+        if self.pairings_file and now - self._paired_at >= 2:
+            self._paired_at, self._paired = now, False
+            try:
+                with open(self.pairings_file, encoding="utf-8") as f:
+                    self._paired = bool(json.load(f).get("phones"))
+            except (OSError, ValueError, AttributeError):
+                pass
+        return self._paired
 
     def address(self) -> str:
         """This deck's address on the home network and the phone service's port ("192.168.1.20:8780"), for desktop
@@ -192,7 +223,7 @@ class HomeMixin:
         logo.draw(g.s, g.P(half / 2 - logo.w / g.k / 2), g.P(top), t)
         if self.reading:
             g.text(self.reading, half / 2, top + lh + 10 + 8, 11, ink.ink2, align="center", maxw=220)
-        if code := self.pairing_code():  # the heading, one sentence, the code, a grey status line
+        if (code := self.pairing_code()) and not self.paired():  # first run only; after, it lives in Pair a device
             cy = H - 90 if idle else 190
             w = half - 28
             g.text("Pair your phone", 14, cy, 12, ink.ink, bold=True, maxw=w)
@@ -205,6 +236,7 @@ class HomeMixin:
             "artists": ("Artists", "artist"),
             "albums": ("Albums", "disc"),
             "stats": ("Library stats", "stats"),
+            "pair": ("Pair a device", "pair"),
             "room": ("Tune your room", "room"),
             "look": ("Appearance", "look"),
             "off": ("Switch off", "power"),

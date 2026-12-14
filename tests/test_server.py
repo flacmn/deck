@@ -104,3 +104,20 @@ def test_a_server_runs_without_a_deck(tmp_path, monkeypatch):
         phone.main(["--server", "--config", str(toml)])
     assert seen["kind"] == "server" and seen["mpd"] is None and seen["room_port"] is None
     assert seen["name"] == "Sam's Mac mini" and seen["root"] == os.path.join(str(tmp_path), "Music")
+
+
+def test_the_code_command_says_name_code_address_and_what_to_do(tmp_path, monkeypatch, capsys):
+    from piplayer import config, phone
+
+    (tmp_path / "pairing-code").write_text("316408 999\n")
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(f'name = "Study mac"\n[phone]\nport = 8780\npairings = "{tmp_path}/phones.json"\n')
+    monkeypatch.setattr(phone, "lan_addresses", lambda: ["192.168.1.20"])
+    server.main(["code", "--config", str(cfg)])
+    assert capsys.readouterr().out.splitlines() == [
+        "Study mac",
+        "316 408",
+        "192.168.1.20:8780",
+        "Type this code on your phone: flacmn › Devices.",
+    ]
+    assert config.pairing_lines("A", "123456") == ["A", "123 456", config.PAIR_SENTENCE]

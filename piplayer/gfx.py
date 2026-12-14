@@ -123,6 +123,10 @@ class Gfx:
         elif name == "stats":
             for bx, top in ((5, 11), (12, 5), (19, 14)):
                 pygame.draw.line(self.s, c, p(bx, 20), p(bx, top), max(1, self.P(1.75 * u)))
+        elif name == "pair":  # two rings linked: a phone and the deck
+            w = max(1, self.P(1.75 * u))
+            pygame.draw.circle(self.s, c, p(8, 12), self.P(5 * u), w)
+            pygame.draw.circle(self.s, c, p(16, 12), self.P(5 * u), w)
         elif name == "room":  # a curve with its peak cut: room correction
             pts = [p(2 + i * 2, 12 - 6 * math.sin(i * 0.9) * (0.4 if 2 <= i <= 4 else 1)) for i in range(11)]
             pygame.draw.lines(self.s, c, False, pts, max(1, self.P(1.75 * u)))

@@ -9,6 +9,20 @@ import tomllib
 # (ui.pairing_code); here so the screen needn't import phone.py
 CODE_FILE = "pairing-code"
 
+PAIR_SENTENCE = "Type this code on your phone: flacmn › Devices."
+
+
+def spaced_code(code: str) -> str:
+    """ "316408" as "316 408"."""
+    return f"{code[:3]} {code[3:]}"
+
+
+def pairing_lines(name: str, code: str, address: str = "") -> list[str]:
+    """What the deck's Pair a device page and the server's terminal both say: the name, the code, the address, then the
+    sentence."""
+    return [name, spaced_code(code), *([address] if address else []), PAIR_SENTENCE]
+
+
 DEFAULTS = {
     # what the phone shows for this deck, such as "Sam's flacmn deck"
     "name": "Deck",

@@ -192,11 +192,14 @@ class HomeMixin:
         logo.draw(g.s, g.P(half / 2 - logo.w / g.k / 2), g.P(top), t)
         if self.reading:
             g.text(self.reading, half / 2, top + lh + 10 + 8, 11, ink.ink2, align="center", maxw=220)
-        if code := self.pairing_code():  # desktop's words: its Send Music asks for both
-            cy = H - 34 if idle else H - 82
-            g.text(f"Pairing code {code[:3]} {code[3:]}", half / 2, cy, 11, ink.ink2, align="center", mono=True)
-            if addr := self.address():
-                g.text(addr, half / 2, cy + 15, 11, ink.ink2, align="center", mono=True)
+        if code := self.pairing_code():  # the heading, one sentence, the code, a grey status line
+            cy = H - 90 if idle else 190
+            w = half - 28
+            g.text("Pair your phone", 14, cy, 12, ink.ink, bold=True, maxw=w)
+            g.text("Type this code in flacmn on your phone.", 14, cy + 17, 10, ink.ink2, maxw=w)
+            g.text(f"{code[:3]} {code[3:]}", 14, cy + 38, 16, ink.ink, bold=True, mono=True)
+            addr = self.address()  # desktop's Send Music asks for the address as well
+            g.text(f"Ready at {addr}" if addr else "Ready", 14, cy + 58, 10, ink.ink2, maxw=w)
         names = {
             "now": ("Now playing", "play"),
             "artists": ("Artists", "artist"),

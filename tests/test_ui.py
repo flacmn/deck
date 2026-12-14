@@ -237,7 +237,7 @@ def test_logo_is_the_static_charcoal_mark():
 
 def test_albums_are_cards(app):
     seen = drawn_text(app, [{"v": "home", "i": 1}, {"v": "albums", "i": 1}])
-    assert {"Pastel Blues", "Nina Simone · 1965"} <= set(seen)
+    assert {"Pastel Blues", "Nina Simone   1965"} <= set(seen)
     assert {"Hi-res", "Lossless"} & set(seen)  # the quality word on the card
     assert not any("kHz" in s or s.startswith("FLAC") for s in seen)  # the format is on the album's page only
     assert "ARTIST" not in seen
@@ -407,12 +407,12 @@ def test_the_pairing_code_on_home(app, tmp_path):
 
     f = tmp_path / "pairing-code"
     app.code_file = str(f)
-    assert not any(s.startswith("Pairing code") for s in drawn_text(app, [{"v": "home", "i": 0}]))
+    assert "Pair your phone" not in drawn_text(app, [{"v": "home", "i": 0}])
     f.write_text(f"123456 {os.getpid()}\n")
     app._code_at = -1
     app._addr, app._addr_at, app.phone_port = "192.168.1.20:8780", 1e18, 8780
     seen = drawn_text(app, [{"v": "home", "i": 0}])
-    assert "Pairing code 123 456" in seen and "192.168.1.20:8780" in seen  # the words desktop's Send Music uses
+    assert "123 456" in seen and "Pair your phone" in seen and "Ready at 192.168.1.20:8780" in seen
     f.write_text("123456 999999999\n")  # the service died: not shown
     app._code_at = -1
     assert app.pairing_code() == ""
@@ -609,3 +609,33 @@ def test_shuffle_plays_the_album_in_a_random_order_and_the_knob_follows_it(app):
 def test_home_has_no_eq(app):
     """The listener's EQ was taken out (2026-12-12): Home offers no EQ row."""
     assert "eq" not in app.items() and not hasattr(app, "eq_state")
+
+
+def test_album_facts_are_labelled_or_plain_words(app, monkeypatch):
+    """Year, songs and length: a small grey label over each value; with no room, spaced words and no middots."""
+    seen = drawn_text(app, [{"v": "home", "i": 0}, {"v": "album", "al": 0, "i": 0}])
+    assert {"Songs", "Length"} <= set(seen) and not any("·" in s for s in seen)
+    from piplayer import ui_album
+
+    monkeypatch.setattr(ui_album, "shown", lambda a: ("lossy", "Compressed", "word " * 60))  # three lines of note
+    app.lib.albums[0].title = "A very long album title " * 8
+    app.lib.albums[0].artist = "An artist with a very long name indeed " * 4
+    seen = drawn_text(app, [{"v": "home", "i": 0}, {"v": "album", "al": 0, "i": 0}])
+    assert "Songs" not in seen and any("song" in s and "min" in s for s in seen)
+
+
+def test_empty_states_are_left_aligned(tmp_path):
+    """Heading, one grey line, the way to fill it: no centred block."""
+    pygame.init()
+    pygame.display.set_mode((1, 1))
+    lib = Library(str(tmp_path), [])
+    app = App(lib, SimPlayer(lib), SynthSource(), pygame.Surface((W, H)), 1)
+    calls = []
+    text = app.g.text
+    app.g.text = lambda s, *a, **k: (calls.append((s, k.get("align", "left"))), text(s, *a, **k))[1]
+    for v in ("albums", "now"):
+        app.stack = [{"v": v, "i": 0}]
+        app.frame(0)
+    heads = {"No music found", "Nothing playing"}
+    assert heads <= {s for s, _ in calls} and all(al == "left" for s, al in calls if s in heads)
+    pygame.quit()

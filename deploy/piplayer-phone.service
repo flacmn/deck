@@ -1,0 +1,17 @@
+# systemd unit: serves the library to flacmn on the phone (python -m piplayer.phone) from boot, with or without a
+# screen. deploy/install.sh fills in @USER@ and @DIR@ and installs it to /etc/systemd/system/.
+# The pairing code is in the log:  journalctl -u piplayer-phone
+[Unit]
+Description=piplayer phone link (stream the library to flacmn on the phone)
+Wants=network-online.target avahi-daemon.service
+After=network-online.target avahi-daemon.service local-fs.target
+
+[Service]
+User=@USER@
+WorkingDirectory=@DIR@
+ExecStart=@DIR@/.venv/bin/python -m piplayer.phone
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

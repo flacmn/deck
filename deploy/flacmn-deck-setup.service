@@ -1,0 +1,18 @@
+# systemd unit: finishes a flacmn deck written by flacmn desktop, once it's online (deploy/deck-setup.sh, which runs
+# install.sh for the model chosen, then disables this unit and restarts). Installed by deploy/firstrun.sh, which fills
+# in @DIR@. Tried again a minute after a failure (no internet yet, a mirror down).
+[Unit]
+Description=flacmn deck set-up (once, on the first start)
+Wants=network-online.target
+After=network-online.target time-sync.target
+ConditionPathExists=/etc/flacmn-deck/setup.conf
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh @DIR@/deploy/deck-setup.sh
+Restart=on-failure
+RestartSec=60
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

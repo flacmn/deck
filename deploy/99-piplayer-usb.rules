@@ -1,0 +1,6 @@
+# piplayer: a USB drive plugged in is mounted, read only, at the music folder (/mnt/music, the default music_dir and
+# MPD's music_directory), and unmounted when it's pulled out. piplayer notices and reads the library again
+# (piplayer/watch.py). Installed by deploy/install.sh as /etc/udev/rules.d/99-piplayer-usb.rules. One drive at a time:
+# a second one plugged in while the first is mounted is left alone.
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{DEVTYPE}=="partition", ENV{ID_FS_USAGE}=="filesystem", \
+  RUN{program}+="/usr/bin/systemd-mount --no-block --collect --options=ro,nofail $devnode /mnt/music"

@@ -1,0 +1,17 @@
+# systemd unit: room tuning's service (python -m piplayer.room.service), which the phone measures the room with, and
+# which switches the correction back on after a reboot if it was on. deploy/install.sh fills in @USER@ and @DIR@.
+[Unit]
+Description=piplayer room tuning (flacmn on the phone measures the room)
+Wants=network-online.target mpd.service camilladsp.service
+After=network-online.target mpd.service camilladsp.service
+
+[Service]
+User=@USER@
+SupplementaryGroups=audio
+WorkingDirectory=@DIR@
+ExecStart=@DIR@/.venv/bin/python -m piplayer.room.service
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

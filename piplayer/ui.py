@@ -117,6 +117,9 @@ class App(KnobsMixin, HomeMixin, LibraryMixin, AlbumMixin, NowMixin, StatsMixin)
         self._vol_at = -100.0  # the volume last turned: "Volume 42" shown big for a moment
         self._look_at = -100.0  # Appearance pushed while an album's wash covers it: said for a moment
         self.phone_port = 8780  # the phone service's port, said on Home with the address
+        self.name = ""  # this deck's name as the phone shows it (config.toml's name)
+        self.pairings_file = ""  # phones.json: no phone in it yet means Home still shows the code
+        self._paired, self._paired_at = False, -100.0
         self._addr, self._addr_at = "", -100.0
         self.look_file = look_file  # light or dark, kept between starts (look.read_appearance)
         self._appearance_default = appearance
@@ -141,7 +144,13 @@ class App(KnobsMixin, HomeMixin, LibraryMixin, AlbumMixin, NowMixin, StatsMixin)
         v = self.cur["v"]
         if v == "home":
             # the Home menu
-            return ["now", "artists", "albums", "stats", "look"] + (["room"] if self.room_state()[0] else []) + ["off"]
+            return (
+                ["now", "artists", "albums", "stats"]
+                + (["pair"] if self.pairing_code() else [])
+                + ["look"]
+                + (["room"] if self.room_state()[0] else [])
+                + ["off"]
+            )
         if v == "albums":
             return self.album_order()
         if v == "artists":

@@ -196,7 +196,15 @@ def main(argv=None):
     else:
         cfg = config.load(a.config)
         code = pairing_code(cfg["phone"]["pairings"])
-        print(f"Pairing code: {code[:3]} {code[3:]}" if code else "The server isn't running (no pairing code).")
+        if not code:
+            print("The server isn't running (no pairing code).")
+        else:
+            name = cfg.get("name")
+            if not name or name == config.DEFAULTS["name"]:
+                name = phone.computer_name()  # as the running server names itself
+            port = a.port or cfg["phone"]["port"]
+            addrs = ", ".join(f"{ip}:{port}" for ip in phone.lan_addresses())
+            print("\n".join(config.pairing_lines(phone.player_name(name), code, addrs)))
 
 
 if __name__ == "__main__":

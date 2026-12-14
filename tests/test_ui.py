@@ -64,6 +64,7 @@ def test_every_screen_draws(app):
     app.player.play_album(0, 0)
     for stack in (
         [{"v": "home", "i": 0}],
+        [{"v": "pair", "i": 0}],
         [{"v": "albums", "i": 0}],
         [{"v": "album", "al": 0, "i": 3}],
         [{"v": "artists", "i": 1}],
@@ -418,6 +419,39 @@ def test_the_pairing_code_on_home(app, tmp_path):
     assert app.pairing_code() == ""
 
 
+def test_pair_a_device(app, tmp_path):
+    import json
+    import os
+
+    f = tmp_path / "pairing-code"
+    app.code_file, app.name = str(f), "Kitchen deck"
+    app.pairings_file = str(tmp_path / "phones.json")
+    app._addr, app._addr_at, app.phone_port = "192.168.1.20:8780", 1e18, 8780
+    assert "pair" not in app.items()  # no phone service running: no row
+    f.write_text(f"316408 {os.getpid()}\n")
+    app._code_at = app._paired_at = -1
+    assert app.items()[:5] == ["now", "artists", "albums", "stats", "pair"]
+    home = drawn_text(app, [{"v": "home", "i": 4}])
+    assert "Pair a device" in home and "Pair your phone" in home and "316 408" in home  # first run: under the logo
+    app.right_push()  # the row opens the page
+    assert app.cur["v"] == "pair"
+    seen = drawn_text(app, app.stack)
+    assert seen[1:5] == [
+        "Kitchen deck",
+        "316 408",
+        "192.168.1.20:8780",
+        "Type this code on your phone: flacmn › Devices.",
+    ]
+    app.right_turn(1)  # knob on a page with no rows: nothing breaks
+    app.right_hold()
+    assert app.cur["v"] == "home"
+    (tmp_path / "phones.json").write_text(json.dumps({"id": "x", "phones": [{"device": "iPhone"}]}))
+    app._paired_at = -1
+    home = drawn_text(app, [{"v": "home", "i": 0}])
+    assert "Pair a device" in home and "Pair your phone" not in home
+    assert "192.168.1.20:8780" not in home  # once paired, only under Pair a device
+
+
 def test_space_goes_down_and_up():
     import pygame
     from piplayer.knobs import from_key
@@ -589,7 +623,7 @@ def test_switch_off_needs_a_second_push_soon(app, monkeypatch):
 
 
 def test_shuffle_plays_the_album_in_a_random_order_and_the_knob_follows_it(app):
-    """Shuffle under Play on an album's page (2026-12-09): every song once, then the knob skips in that order."""
+    """Shuffle under Play on an album's page: every song once, then the knob skips in that order."""
     import random
 
     random.seed(3)
@@ -607,7 +641,7 @@ def test_shuffle_plays_the_album_in_a_random_order_and_the_knob_follows_it(app):
 
 
 def test_home_has_no_eq(app):
-    """The listener's EQ was taken out (2026-12-12): Home offers no EQ row."""
+    """The listener's EQ was taken out: Home offers no EQ row."""
     assert "eq" not in app.items() and not hasattr(app, "eq_state")
 
 

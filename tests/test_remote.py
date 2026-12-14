@@ -119,7 +119,7 @@ def test_the_phones_queue(deck):
 
 
 def test_the_deck_has_no_eq(deck):
-    """The listener's EQ was taken out (2026-12-12): no "eq" in /phone/info and no /phone/eq."""
+    """The listener's EQ was taken out: no "eq" in /phone/info and no /phone/eq."""
     s, _, token = deck
     assert "eq" not in json.loads(call(s, "GET", "/phone/info", token=token)[2])
     assert call(s, "GET", "/phone/eq", token=token)[0] == 404

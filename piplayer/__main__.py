@@ -185,6 +185,8 @@ def main(argv=None):
         a.appearance or disp.get("appearance", "light"),
         waves=waves,
     )
+    app.name = cfg.get("name") or ""
+    app.pairings_file = os.path.expanduser(cfg["phone"]["pairings"])
     app.phone_port = int(cfg["phone"]["port"])  # Home says the address with the pairing code
     if a.shots:
         return shots(app, player, scope, canvas, a.shots)

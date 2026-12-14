@@ -1,4 +1,5 @@
 """Room correction on the deck's audio path (piplayer/room/chain.py), against stand-ins for MPD and CamillaDSP."""
+
 import base64
 import hashlib
 import json
@@ -34,7 +35,7 @@ def test_the_dac_is_found_as_audio_card_sh_finds_it(cards, tmp_path):
     assert chain.dac_card(cards) == "DACPro"
     assert chain.device("auto", cards=cards) == "hw:CARD=DACPro"
     assert chain.device("auto", plug=True, cards=cards) == "plughw:CARD=DACPro"
-    assert chain.device("hw:Other") == "hw:Other"                       # set by hand: as it is
+    assert chain.device("hw:Other") == "hw:Other"  # set by hand: as it is
     none = tmp_path / "none"
     none.write_text(" 0 [Headphones     ]: bcm2835 - bcm2835 Headphones\n 7 [Loopback       ]: Loopback\n")
     assert chain.dac_card(str(none)) is None
@@ -44,17 +45,19 @@ def test_the_dac_is_found_as_audio_card_sh_finds_it(cards, tmp_path):
 
 def test_hdmi_only_for_testing_on_a_deck_without_a_dac(tmp_path):
     p = tmp_path / "cards"
-    p.write_text(" 0 [vc4hdmi0       ]: vc4-hdmi - vc4-hdmi-0\n 1 [vc4hdmi1       ]: vc4-hdmi - vc4-hdmi-1\n"
-                 " 2 [Headphones     ]: bcm2835 - bcm2835 Headphones\n 7 [Loopback       ]: Loopback\n")
+    p.write_text(
+        " 0 [vc4hdmi0       ]: vc4-hdmi - vc4-hdmi-0\n 1 [vc4hdmi1       ]: vc4-hdmi - vc4-hdmi-1\n"
+        " 2 [Headphones     ]: bcm2835 - bcm2835 Headphones\n 7 [Loopback       ]: Loopback\n"
+    )
     with pytest.raises(ChainError):
-        chain.device("auto", cards=str(p))                               # off by default
+        chain.device("auto", cards=str(p))  # off by default
     assert chain.device("auto", cards=str(p), hdmi=True) == "hdmi:CARD=vc4hdmi0,DEV=0"
     assert chain.device("auto", plug=True, cards=str(p), hdmi=True) == "plug:hdmi:CARD=vc4hdmi0,DEV=0"
 
 
 def test_the_sweep_follows_mpds_software_volume():
     assert chain.software_volume(100) == 1.0 and chain.software_volume(0) == 0.0
-    assert 0.25 < chain.software_volume(80) < 0.5                       # MPD's e^(v/25) curve: 80 % is about -9 dB
+    assert 0.25 < chain.software_volume(80) < 0.5  # MPD's e^(v/25) curve: 80 % is about -9 dB
     assert chain.software_volume(50) < chain.software_volume(60) < chain.software_volume(80)
 
 
@@ -81,12 +84,18 @@ class FakeCamillaServer:
                 head = b""
                 while b"\r\n\r\n" not in head:
                     head += c.recv(1024)
-                key = [l.split(b":", 1)[1].strip() for l in head.split(b"\r\n") if l.lower().startswith(b"sec-websocket-key")][0]
+                key = [
+                    l.split(b":", 1)[1].strip()
+                    for l in head.split(b"\r\n")
+                    if l.lower().startswith(b"sec-websocket-key")
+                ][0]
                 acc = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
-                c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                          b"Sec-WebSocket-Accept: " + acc + b"\r\n\r\n")
+                c.sendall(
+                    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    b"Sec-WebSocket-Accept: " + acc + b"\r\n\r\n"
+                )
                 b0, b1 = c.recv(2)
-                assert b1 & 0x80                                        # a client masks its frames
+                assert b1 & 0x80  # a client masks its frames
                 n = b1 & 0x7F
                 if n == 126:
                     n = struct.unpack(">H", c.recv(2))[0]
@@ -105,7 +114,7 @@ class FakeCamillaServer:
                 elif name == "Stop":
                     self.state = "Inactive"
                 reply = json.dumps({name: out}).encode()
-                c.sendall(bytes([0x89, 0]) + bytes([0x81, len(reply)]) + reply)    # a ping first, then the answer
+                c.sendall(bytes([0x89, 0]) + bytes([0x81, len(reply)]) + reply)  # a ping first, then the answer
 
     def close(self):
         self.sock.close()
@@ -142,9 +151,11 @@ def test_camilladsp_not_running_says_so():
 # ---- the switch, with MPD and CamillaDSP stood in ----------------------------------------------------------------------
 class FakeMpd:
     def __init__(self, volume=80, state="play"):
-        self.outs = [{"outputid": "0", "outputname": "DAC Pro", "plugin": "alsa", "outputenabled": "1"},
-                     {"outputid": "1", "outputname": ROOM_OUTPUT, "plugin": "alsa", "outputenabled": "0"},
-                     {"outputid": "2", "outputname": "scope", "plugin": "fifo", "outputenabled": "1"}]
+        self.outs = [
+            {"outputid": "0", "outputname": "DAC Pro", "plugin": "alsa", "outputenabled": "1"},
+            {"outputid": "1", "outputname": ROOM_OUTPUT, "plugin": "alsa", "outputenabled": "0"},
+            {"outputid": "2", "outputname": "scope", "plugin": "fifo", "outputenabled": "1"},
+        ]
         self.volume, self.playing = volume, state
         self.log = []
 
@@ -199,8 +210,15 @@ def setup(tmp_path, cards):
 
     def aplay(signal, rate, dev):
         played.append((float(np.max(np.abs(signal))), rate, dev, sorted(mpd.enabled()), cam.running))
-    ch = Chain({"camilladsp": str(ok), "device": "auto"}, str(tmp_path / "state.json"), mpd=mpd, camilla=cam,
-               aplay=aplay, cards=cards)
+
+    ch = Chain(
+        {"camilladsp": str(ok), "device": "auto"},
+        str(tmp_path / "state.json"),
+        mpd=mpd,
+        camilla=cam,
+        aplay=aplay,
+        cards=cards,
+    )
     return ch, mpd, cam, played, str(conf), tmp_path
 
 
@@ -210,16 +228,16 @@ def test_on_and_off(setup):
     msg = ch.switch_on(conf, 4)
     assert "on" in msg and "bit-perfect" in msg
     assert mpd.enabled() == {ROOM_OUTPUT, "scope"} and cam.running == conf
-    assert mpd.log.index(("off", "DAC Pro")) < mpd.log.index(("on", ROOM_OUTPUT))   # the DAC freed before CamillaDSP
+    assert mpd.log.index(("off", "DAC Pro")) < mpd.log.index(("on", ROOM_OUTPUT))  # the DAC freed before CamillaDSP
     assert ch.on and ch.saved() and ch.state()["filters"] == 4
     ch.switch_off()
     assert mpd.enabled() == {"DAC Pro", "scope"} and cam.running is None and not ch.on
-    assert ch.saved()                                                   # kept, so Home still offers the switch
+    assert ch.saved()  # kept, so Home still offers the switch
     ch.toggle()
-    assert ch.on and cam.running == conf                                # on again with the saved config
+    assert ch.on and cam.running == conf  # on again with the saved config
     ch.switch_off()
     ch.forget()
-    assert not ch.saved() and not ch.on                                 # removed: Home's switch goes
+    assert not ch.saved() and not ch.on  # removed: Home's switch goes
 
 
 def test_a_refused_config_is_never_loaded(setup):
@@ -247,19 +265,19 @@ def test_the_sweep_has_the_dac_to_itself(setup):
     ch.play_sweep(sig, 48000)
     peak, rate, dev, enabled, running = played[0]
     assert dev == "plughw:CARD=DACPro" and rate == 48000
-    assert enabled == ["scope"] and running is None                     # MPD off the DAC while it plays
-    assert peak == pytest.approx(0.25 * chain.software_volume(80))      # no louder than the knob's volume
-    assert mpd.playing == "pause" and mpd.enabled() == {"DAC Pro", "scope"}   # paused, path put back
+    assert enabled == ["scope"] and running is None  # MPD off the DAC while it plays
+    assert peak == pytest.approx(0.25 * chain.software_volume(80))  # no louder than the knob's volume
+    assert mpd.playing == "pause" and mpd.enabled() == {"DAC Pro", "scope"}  # paused, path put back
     ch.switch_on(conf)
     ch.play_sweep(sig, 48000)
-    assert played[1][3] == ["scope"] and played[1][4] is None           # measured without the correction
-    assert mpd.enabled() == {ROOM_OUTPUT, "scope"} and cam.running == conf   # and it's back on after
+    assert played[1][3] == ["scope"] and played[1][4] is None  # measured without the correction
+    assert mpd.enabled() == {ROOM_OUTPUT, "scope"} and cam.running == conf  # and it's back on after
 
 
 def test_a_reboot_puts_the_correction_back(setup):
     ch, mpd, cam, _, conf, _ = setup
     ch.switch_on(conf)
-    mpd2, cam2 = FakeMpd(), FakeCamilla()                               # after a reboot: MPD on the DAC, CamillaDSP idle
+    mpd2, cam2 = FakeMpd(), FakeCamilla()  # after a reboot: MPD on the DAC, CamillaDSP idle
     ch2 = Chain(ch.cfg, ch.state_path, mpd=mpd2, camilla=cam2)
     assert "on" in ch2.restore(wait=0)
     assert mpd2.enabled() == {ROOM_OUTPUT, "scope"} and cam2.running == conf
@@ -270,9 +288,14 @@ def test_a_reboot_puts_the_correction_back(setup):
 def test_the_service_switches_through_the_chain(setup):
     from piplayer import config
     from piplayer.room.service import RoomService
+
     ch, mpd, cam, played, _, tmp_path = setup
-    cfg = {**config.DEFAULTS["room"], "pairings": str(tmp_path / "phones.json"),
-           "camilladsp_config": str(tmp_path / "out.yml"), "camilladsp_playback": "hw:CARD=DACPro"}
+    cfg = {
+        **config.DEFAULTS["room"],
+        "pairings": str(tmp_path / "phones.json"),
+        "camilladsp_config": str(tmp_path / "out.yml"),
+        "camilladsp_playback": "hw:CARD=DACPro",
+    }
     svc = RoomService(cfg, simulated=True, advertise=False, play=ch.play_sweep, apply=ch.switch_on, off=ch.switch_off)
     svc.session("p", {"positions": 3})
     svc.recording("p", "quiet", svc.sim_recording("p", "quiet"))
@@ -284,9 +307,16 @@ def test_the_service_switches_through_the_chain(setup):
     assert r["applied"] and cam.running == r["path"] and ch.state()["filters"] == r["filters"] > 0
     assert 'device: "hw:CARD=DACPro"' in open(r["path"]).read()
     assert not svc.off("p")["applied"] and cam.running is None
-    svc2 = RoomService(cfg, simulated=True, advertise=False, apply=ch.switch_on, off=ch.switch_off,
-                       state=lambda: {"on": ch.on, "saved": ch.saved()}, forget=ch.forget)
-    assert svc2.current("p")["saved"] and svc2.current("p")["result"]                # kept across a restart
+    svc2 = RoomService(
+        cfg,
+        simulated=True,
+        advertise=False,
+        apply=ch.switch_on,
+        off=ch.switch_off,
+        state=lambda: {"on": ch.on, "saved": ch.saved()},
+        forget=ch.forget,
+    )
+    assert svc2.current("p")["saved"] and svc2.current("p")["result"]  # kept across a restart
     svc.apply_("p")
     assert svc2.remove("p")["saved"] is False and cam.running is None and not ch.saved()
     assert svc2.current("p") == {"saved": False, "on": False, "measured": None, "filters": [], "result": None}
@@ -307,12 +337,22 @@ def test_install_and_mpd_conf_carry_the_chain():
 def test_audio_card_leaves_the_loopback_output_alone(tmp_path):
     root = os.path.join(os.path.dirname(__file__), "..", "deploy")
     conf = tmp_path / "mpd.conf"
-    conf.write_text(open(os.path.join(root, "mpd.conf")).read().replace("@AUDIO_NAME@", "DAC Pro")
-                    .replace("@AUDIO_DEVICE@", "hw:0").replace("@MIXER_TYPE@", "software").replace("@MIXER_CONTROL@", ""))
+    conf.write_text(
+        open(os.path.join(root, "mpd.conf"))
+        .read()
+        .replace("@AUDIO_NAME@", "DAC Pro")
+        .replace("@AUDIO_DEVICE@", "hw:0")
+        .replace("@MIXER_TYPE@", "software")
+        .replace("@MIXER_CONTROL@", "")
+    )
     cards = tmp_path / "cards"
     cards.write_text(CARDS)
-    subprocess.run(["sh", os.path.join(root, "audio-card.sh"), str(conf)], env={**os.environ, "ASOUND_CARDS": str(cards)},
-                   check=True, capture_output=True)
+    subprocess.run(
+        ["sh", os.path.join(root, "audio-card.sh"), str(conf)],
+        env={**os.environ, "ASOUND_CARDS": str(cards)},
+        check=True,
+        capture_output=True,
+    )
     text = conf.read_text()
     assert '"hw:CARD=DACPro"' in text and '"hw:Loopback,0"' in text
 

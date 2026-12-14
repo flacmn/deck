@@ -1,7 +1,9 @@
 """Playback. MpdPlayer drives MPD over its socket (MPD stays a separate GPL program); SimPlayer pretends, for development
 on a machine without MPD. Both expose the same small interface to the UI."""
+
 from __future__ import annotations
 
+import contextlib
 import random
 import time
 
@@ -9,12 +11,12 @@ from .library import RECEIVED, Library, _join, is_received
 
 
 class Player:
-    album: int | None = None     # index into library.albums
+    album: int | None = None  # index into library.albums
     track: int = 0
     playing: bool = False
     volume: int = 42
-    status: str = "stopped"      # what the now-playing line says: playing, paused, stopped, loading, MPD offline
-    order: list[int] = []        # the album's tracks in the order they play (shuffled, or as the album has them)
+    status: str = "stopped"  # what the now-playing line says: playing, paused, stopped, loading, MPD offline
+    order: list[int] = []  # the album's tracks in the order they play (shuffled, or as the album has them)
 
     def __init__(self, lib: Library):
         self.lib = lib
@@ -63,6 +65,7 @@ class Player:
         order = self.order
         self.play_album(self.album, track)
         self.order = order
+
     def toggle(self): ...
     def seek_by(self, seconds: float): ...
     def volume_by(self, step: int): ...
@@ -74,7 +77,7 @@ class SimPlayer(Player):
 
     def __init__(self, lib: Library):
         super().__init__(lib)
-        self._pos, self._t = 0.0, time.monotonic()      # nothing chosen at start, as a player just switched on
+        self._pos, self._t = 0.0, time.monotonic()  # nothing chosen at start, as a player just switched on
 
     @property
     def pos(self) -> float:
@@ -120,13 +123,20 @@ class MpdPlayer(Player):
     POLL = 0.25
     FLUSH = 0.12
 
-    def __init__(self, lib: Library, host: str = "localhost", port: int = 6600, drive_uri: str = "",
-                 received_uri: str = "received"):
+    def __init__(
+        self,
+        lib: Library,
+        host: str = "localhost",
+        port: int = 6600,
+        drive_uri: str = "",
+        received_uri: str = "received",
+    ):
         """drive_uri, received_uri: where music_dir and received_dir are inside MPD's music_directory ("" for
         music_dir: MPD's music_directory is music_dir itself). See deploy/mpd.conf."""
         super().__init__(lib)
         self.drive_uri, self.received_uri = drive_uri.strip("/"), received_uri.strip("/")
         from mpd import MPDClient
+
         self.host, self.port = host, port
         self.c = MPDClient()
         self.c.timeout = 2
@@ -151,20 +161,18 @@ class MpdPlayer(Player):
             return False
         try:
             if self.host.startswith("/"):
-                self.c.connect(self.host)                # a unix socket path
+                self.c.connect(self.host)  # a unix socket path
             else:
                 self.c.connect(self.host, self.port)
             self.connected, self.error = True, ""
             return True
-        except Exception as e:                       # OSError, or mpd.ConnectionError
+        except Exception as e:  # OSError, or mpd.ConnectionError
             self._drop(e)
             return False
 
     def _drop(self, e: Exception | None = None):
-        try:
+        with contextlib.suppress(Exception):  # the connection is being dropped, whatever state it is in
             self.c.disconnect()
-        except Exception:
-            pass
         self.connected = False
         self.status = "Player offline"
         self.error = str(e) if e else ""
@@ -177,6 +185,7 @@ class MpdPlayer(Player):
             return getattr(self.c, fn)(*args)
         except Exception as e:
             from mpd import CommandError
+
             if isinstance(e, CommandError):
                 self.error = str(e)
                 return None
@@ -189,16 +198,16 @@ class MpdPlayer(Player):
     def uri(self, path: str) -> str:
         """A track's path in the library -> its URI in MPD."""
         if is_received(path):
-            return _join(self.received_uri, path[len(RECEIVED) + 1:])
+            return _join(self.received_uri, path[len(RECEIVED) + 1 :])
         return _join(self.drive_uri, path)
 
     def path(self, uri: str) -> str | None:
         """An MPD URI -> the track's path in the library (None when it's neither music_dir's nor received_dir's)."""
         if self.received_uri and uri.startswith(self.received_uri + "/"):
-            return _join(RECEIVED, uri[len(self.received_uri) + 1:])
+            return _join(RECEIVED, uri[len(self.received_uri) + 1 :])
         if not self.drive_uri:
             return uri
-        return uri[len(self.drive_uri) + 1:] if uri.startswith(self.drive_uri + "/") else None
+        return uri[len(self.drive_uri) + 1 :] if uri.startswith(self.drive_uri + "/") else None
 
     # -- state
     @property
@@ -240,7 +249,7 @@ class MpdPlayer(Player):
         if hit:
             self.album, self.track = hit
         elif "file" in song:
-            self.album = None                            # playing something outside the scanned library
+            self.album = None  # playing something outside the scanned library
 
     def _flush(self):
         self._sent = time.monotonic()
@@ -272,10 +281,11 @@ class MpdPlayer(Player):
             self.c.command_list_end()
         except Exception as e:
             from mpd import CommandError
+
             if isinstance(e, CommandError):
                 # most often: the music folder isn't in MPD's database yet, or MPD's music_directory differs
                 self.error = str(e)
-                self.status = "Song not found"   # python-mpd2 has already reset its command list
+                self.status = "Song not found"  # python-mpd2 has already reset its command list
                 return
             self._drop(e)
             return
@@ -326,12 +336,13 @@ class MpdPlayer(Player):
             try:
                 self.c.close()
                 self.c.disconnect()
-            except Exception:
+            except Exception:  # the connection may already be dead; it is being dropped either way
                 pass
 
 
-def make_player(kind: str, lib: Library, host: str, port: int, drive_uri: str = "",
-                received_uri: str = "received") -> Player:
+def make_player(
+    kind: str, lib: Library, host: str, port: int, drive_uri: str = "", received_uri: str = "received"
+) -> Player:
     """kind: "mpd", "sim", or "auto" (MPD when it answers, otherwise the simulator)."""
     if kind == "sim":
         return SimPlayer(lib)

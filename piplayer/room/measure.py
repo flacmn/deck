@@ -12,22 +12,23 @@ under a millisecond across the whole sweep: nothing that matters in the bass.
 Curves are in dB on GRID (20 Hz-20 kHz, 48 points an octave), with fractional-octave smoothing: 1/12 octave for the
 decisions (the fit), 1/6 for display. numpy only: the Pi should stay light.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
 import numpy as np
 
-RATE = 48000                      # the sweep's rate, and the rate the phone records at
+RATE = 48000  # the sweep's rate, and the rate the phone records at
 F1, F2 = 20.0, 20000.0
-BAND = (20.0, 300.0)              # where cuts are made
-TARGET_BAND = (200.0, 2000.0)     # the response's own level is taken here
-MAX_LEVEL_DB = -6.0               # the sweep's hard cap, in dBFS
+BAND = (20.0, 300.0)  # where cuts are made
+TARGET_BAND = (200.0, 2000.0)  # the response's own level is taken here
+MAX_LEVEL_DB = -6.0  # the sweep's hard cap, in dBFS
 GRID = np.geomspace(F1, F2, int(round(np.log2(F2 / F1) * 48)) + 1)
-NFFT = 1 << 17                    # the impulse response's spectrum: 0.37 Hz bins at 48 kHz
-BEFORE, AFTER = 0.01, 0.6         # seconds of impulse response kept before and after its peak
-LONG_BEFORE, LONG = 0.002, 1.2    # the unwindowed response kept for the room report: its echoes and its decay
-MIN_SNR_DB = 15.0                 # the sweep over room noise in 20-300 Hz, below which a recording is refused
+NFFT = 1 << 17  # the impulse response's spectrum: 0.37 Hz bins at 48 kHz
+BEFORE, AFTER = 0.01, 0.6  # seconds of impulse response kept before and after its peak
+LONG_BEFORE, LONG = 0.002, 1.2  # the unwindowed response kept for the room report: its echoes and its decay
+MIN_SNR_DB = 15.0  # the sweep over room noise in 20-300 Hz, below which a recording is refused
 
 
 def _next_pow2(n: int) -> int:
@@ -37,7 +38,8 @@ def _next_pow2(n: int) -> int:
 @dataclass
 class Sweep:
     """The exponential sweep and its inverse filter."""
-    signal: np.ndarray             # what the player plays, at `level` dBFS
+
+    signal: np.ndarray  # what the player plays, at `level` dBFS
     inverse: np.ndarray
     rate: int
     seconds: float
@@ -64,8 +66,15 @@ class Sweep:
         return self._ref
 
 
-def sweep(seconds: float = 8.0, rate: int = RATE, f1: float = F1, f2: float = F2, level: float = -12.0,
-          fade_in: float = 0.05, fade_out: float = 0.005) -> Sweep:
+def sweep(
+    seconds: float = 8.0,
+    rate: int = RATE,
+    f1: float = F1,
+    f2: float = F2,
+    level: float = -12.0,
+    fade_in: float = 0.05,
+    fade_out: float = 0.005,
+) -> Sweep:
     """An exponential sweep from f1 to f2 over `seconds`, at `level` dBFS (never above MAX_LEVEL_DB), with short
     raised-cosine fades so it starts and stops without a click. The 50 ms fade-in touches only the first 1/16 of an
     octave above 20 Hz."""
@@ -78,11 +87,11 @@ def sweep(seconds: float = 8.0, rate: int = RATE, f1: float = F1, f2: float = F2
     if a:
         env[:a] = 0.5 - 0.5 * np.cos(np.pi * np.arange(a) / a)
     if b:
-        env[n - b:] = 0.5 + 0.5 * np.cos(np.pi * np.arange(1, b + 1) / b)
+        env[n - b :] = 0.5 + 0.5 * np.cos(np.pi * np.arange(1, b + 1) / b)
     x *= env
     # the inverse: the sweep backwards, its amplitude rising with frequency (6 dB an octave), so that the sweep's
     # extra energy at low frequencies is evened out
-    inv = x[::-1] * np.exp(t[::-1] / L)                # exp(t/L) is f/f1 at the time f is reached
+    inv = x[::-1] * np.exp(t[::-1] / L)  # exp(t/L) is f/f1 at the time f is reached
     gain = 10 ** (min(level, MAX_LEVEL_DB) / 20)
     sig = (x * gain).astype(np.float64)
     # scale the inverse so that sweep * inverse is 1 in mid band (1 kHz-4 kHz): a measured response is then the
@@ -111,13 +120,13 @@ def impulse(h: np.ndarray, peak: int, rate: int, before: float = BEFORE, after: 
     """The impulse response around its peak, windowed: a raised-cosine rise over `before` seconds (which also cuts
     away everything earlier, the harmonic distortion included) and a raised-cosine fall over the last third."""
     a, b = int(before * rate), int(after * rate)
-    seg = h[max(0, peak - a):peak + b]
+    seg = h[max(0, peak - a) : peak + b]
     pad_front = a - (peak - max(0, peak - a))
     seg = np.concatenate([np.zeros(pad_front), seg, np.zeros(max(0, a + b - pad_front - len(seg)))])
     w = np.ones(a + b)
     w[:a] = 0.5 - 0.5 * np.cos(np.pi * np.arange(a) / a)
     c = b // 3
-    w[a + b - c:] = 0.5 + 0.5 * np.cos(np.pi * np.arange(c) / c)
+    w[a + b - c :] = 0.5 + 0.5 * np.cos(np.pi * np.arange(c) / c)
     return seg * w
 
 
@@ -169,17 +178,18 @@ def noise_db(quiet: np.ndarray, rate: int = RATE, band=BAND) -> float:
 @dataclass
 class Measurement:
     """One position: the impulse response found in the recording and its smoothed response (dB, on GRID)."""
+
     ir: np.ndarray
-    peak: int                      # where the linear impulse is in the deconvolved recording
-    start: int                     # where the sweep starts in the recording (about)
-    decide: np.ndarray             # 1/12-octave smoothed
-    display: np.ndarray            # 1/6-octave smoothed
-    snr: float | None = None       # dB over the room's quiet in 20-300 Hz, when a quiet recording was given
-    long: np.ndarray | None = None # the unwindowed response from just before the direct sound, for the room report
+    peak: int  # where the linear impulse is in the deconvolved recording
+    start: int  # where the sweep starts in the recording (about)
+    decide: np.ndarray  # 1/12-octave smoothed
+    display: np.ndarray  # 1/6-octave smoothed
+    snr: float | None = None  # dB over the room's quiet in 20-300 Hz, when a quiet recording was given
+    long: np.ndarray | None = None  # the unwindowed response from just before the direct sound, for the room report
     low_snr: np.ndarray | None = None  # dB over the quiet in each of LOW_BANDS (third octaves), with a quiet recording
 
 
-LOW_BANDS = np.array([20.0, 25.0, 31.5, 40.0, 50.0, 63.0, 80.0, 100.0])   # third-octave centres for the low limit
+LOW_BANDS = np.array([20.0, 25.0, 31.5, 40.0, 50.0, 63.0, 80.0, 100.0])  # third-octave centres for the low limit
 
 
 def low_snr(recording: np.ndarray, start: int, quiet: np.ndarray, sw: Sweep, bands=LOW_BANDS) -> np.ndarray:
@@ -191,9 +201,10 @@ def low_snr(recording: np.ndarray, start: int, quiet: np.ndarray, sw: Sweep, ban
         lo, hi = fc / 2 ** (1 / 6), fc * 2 ** (1 / 6)
         t0, t1 = sw.L * np.log(max(lo, sw.f1) / sw.f1), sw.L * np.log(hi / sw.f1)
         a, b = max(0, start + int(t0 * sw.rate)), max(0, start + int(t1 * sw.rate))
-        seg = recording[a:max(b, a + int(0.05 * sw.rate))]
-        out.append(10 * np.log10(max(band_power(seg, sw.rate, lo, hi), 1e-30) /
-                                 max(band_power(quiet, sw.rate, lo, hi), 1e-30)))
+        seg = recording[a : max(b, a + int(0.05 * sw.rate))]
+        out.append(
+            10 * np.log10(max(band_power(seg, sw.rate, lo, hi), 1e-30) / max(band_power(quiet, sw.rate, lo, hi), 1e-30))
+        )
     return np.array(out)
 
 
@@ -205,13 +216,19 @@ def snr_db(recording: np.ndarray, start: int, quiet: np.ndarray, sw: Sweep, band
     """The sweep's part in the band against the room's quiet in the same band: the mean power of the recording while
     the sweep is in 20-300 Hz, over the quiet recording's (both mean-square, so their lengths don't matter)."""
     t = sw.L * np.log(band[1] / sw.f1)
-    seg = recording[max(0, start):max(0, start) + int(t * sw.rate)]
-    return float(10 * np.log10(max(band_power(seg, sw.rate, *band), 1e-30) /
-                               max(band_power(quiet, sw.rate, *band), 1e-30)))
+    seg = recording[max(0, start) : max(0, start) + int(t * sw.rate)]
+    return float(
+        10 * np.log10(max(band_power(seg, sw.rate, *band), 1e-30) / max(band_power(quiet, sw.rate, *band), 1e-30))
+    )
 
 
-def analyse(recording: np.ndarray, sw: Sweep, quiet: np.ndarray | None = None, min_snr: float = MIN_SNR_DB,
-            grid: np.ndarray = GRID) -> Measurement:
+def analyse(
+    recording: np.ndarray,
+    sw: Sweep,
+    quiet: np.ndarray | None = None,
+    min_snr: float = MIN_SNR_DB,
+    grid: np.ndarray = GRID,
+) -> Measurement:
     """A recording of the sweep (mono, at the sweep's rate, starting any time before it) to a Measurement. With a
     quiet recording of the room, refuses (TooNoisy) when the sweep is less than `min_snr` dB over the noise."""
     rec = np.asarray(recording, float)
@@ -225,9 +242,11 @@ def analyse(recording: np.ndarray, sw: Sweep, quiet: np.ndarray | None = None, m
         lows = low_snr(rec, start, np.asarray(quiet, float), sw)
         snr = snr_db(rec, start, np.asarray(quiet, float), sw)
         if snr < min_snr:
-            raise TooNoisy(f"the room is too loud: the sweep is only {snr:.0f} dB above the quiet in the bass "
-                           f"(it needs {min_snr:.0f})")
+            raise TooNoisy(
+                f"the room is too loud: the sweep is only {snr:.0f} dB above the quiet in the bass "
+                f"(it needs {min_snr:.0f})"
+            )
     ir = impulse(h, peak, sw.rate)
     p = spectrum(ir, sw.rate) / np.maximum(sw.reference(), 1e-30)
-    long = h[max(0, peak - int(LONG_BEFORE * sw.rate)):peak + int(LONG * sw.rate)].copy()
+    long = h[max(0, peak - int(LONG_BEFORE * sw.rate)) : peak + int(LONG * sw.rate)].copy()
     return Measurement(ir, peak, start, smooth(p, sw.rate, 12, grid), smooth(p, sw.rate, 6, grid), snr, long, lows)

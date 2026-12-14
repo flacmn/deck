@@ -1,9 +1,9 @@
-"""The live oscilloscope: where the samples come from, and how the 2D (XY) scope is drawn (the wave style was taken off
-the deck, owner 2026-11-10).
+"""The live oscilloscope: where the samples come from, and how the 2D (XY) scope is drawn (there is no wave style).
 
 On the player the samples come from MPD's FIFO output, which MPD writes as raw 44.1 kHz 16-bit stereo (see
 deploy/mpd.conf). Without MPD, SynthSource makes the mockup's stand-in signal. Both hand back the newest samples.
 """
+
 from __future__ import annotations
 
 import colorsys
@@ -13,7 +13,7 @@ import time
 import numpy as np
 
 RATE = 44100
-KEEP = 4096                       # newest stereo frames kept; drawing uses up to 2048
+KEEP = 4096  # newest stereo frames kept; drawing uses up to 2048
 
 
 class FifoSource:
@@ -81,7 +81,7 @@ class FifoSource:
                 self.buf[:] = s[-KEEP:]
             else:
                 self.buf = np.roll(self.buf, -len(s), axis=0)
-                self.buf[-len(s):] = s
+                self.buf[-len(s) :] = s
             self.last = time.monotonic()
         # MPD stops writing when paused: ease the trace down to a flat line rather than freezing it
         live = 1.0 if time.monotonic() - self.last < 0.25 else 0.0
@@ -110,6 +110,7 @@ def rng(seed: int):
         t = ((t ^ (t >> 15)) * (1 | t)) & 0xFFFFFFFF
         t = ((t + (((t ^ (t >> 7)) * (61 | t)) & 0xFFFFFFFF)) & 0xFFFFFFFF) ^ t
         return ((t ^ (t >> 14)) & 0xFFFFFFFF) / 4294967296
+
     return r
 
 
@@ -123,8 +124,15 @@ class SynthSource:
         self.pos, self.volume, self.lossy = 0.0, 42, False
         self._noise = np.random.default_rng(1)
 
-    def pump(self, playing: bool = True, album: int = 0, track: int = 0, pos: float = 0.0, volume: int = 42,
-             lossy: bool = False):
+    def pump(
+        self,
+        playing: bool = True,
+        album: int = 0,
+        track: int = 0,
+        pos: float = 0.0,
+        volume: int = 42,
+        lossy: bool = False,
+    ):
         self.level += ((1.0 if playing else 0.0) - self.level) * 0.15
         self.pos, self.volume, self.lossy = pos, volume, lossy
         key = (album, track, int(pos // 4))
@@ -152,9 +160,10 @@ class SynthSource:
 
 # ---- drawing
 
+
 def trace_colour(hex_: str) -> tuple[int, int, int]:
     """The album's colour as a mid-dark shade (lightness 40%, saturation at least 45%) that reads on the off-white."""
-    r, g, b = (int(hex_[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    r, g, b = (int(hex_[i : i + 2], 16) / 255 for i in (1, 3, 5))
     h, _, s = colorsys.rgb_to_hls(r, g, b)
     mx, mn = max(r, g, b), min(r, g, b)
     d = mx - mn
@@ -169,9 +178,8 @@ class XY:
     The figure is turned 45° clockwise so its long diagonal lies horizontal. One automatic gain scales both axes, so
     the figure keeps its real shape (a wide stereo moment looks wide, a narrow one narrow); it shrinks fast on peaks
     and grows back slowly. The radius is then put on a log curve (LOG_K, same angle), which opens up the quiet middle
-    where most music sits, and `glow` keeps the last GLOW_S of frames to fade behind the newest. The owner chose
-    log 6 and 100 ms (2026-10-21). Retuned by the owner in the scope tuner (2026-11-14):
-    a near-linear radius (LOG_K 0.1), 500 points, less of the side in the figure, a longer, gentler afterglow, and a
+    where most music sits, and `glow` keeps the last GLOW_S of frames to fade behind the newest. Tuned
+    in the scope tuner to a near-linear radius (LOG_K 0.1), 500 points, less of the side in the figure, a longer, gentler afterglow, and a
     noise floor: below FLOOR_DB (the mid's RMS over the samples read, dBFS) the figure fades out, coming back
     HYST_DB above it (`gate`)."""
 
@@ -180,7 +188,7 @@ class XY:
     SIDE_X, SIDE_Y = 0.25, 0.25
     GLOW_START, GLOW_DIV = 0.5, 4.9
     FLOOR_DB, HYST_DB = -78.0, 3.0
-    GATE_OPEN, GATE_CLOSE = 0.5, 0.1                                  # per frame
+    GATE_OPEN, GATE_CLOSE = 0.5, 0.1  # per frame
 
     def __init__(self):
         self.g = 0.0
@@ -210,18 +218,21 @@ class XY:
         def at(a, idx):
             idx = np.minimum(len(a) - 2, idx)
             return (a[idx] + a[idx + 1]) / 2
+
         mid = (at(l, k) + at(r, k)) / 2
         side = (at(l, k) - at(r, k)) / 2
         fx = mid + side * self.SIDE_X
         fy = (at(l, i) + at(r, i)) / 2 - side * self.SIDE_Y
-        xs = (fx + fy) * np.sqrt(0.5)                                 # turned 45° clockwise: lies horizontal
+        xs = (fx + fy) * np.sqrt(0.5)  # turned 45° clockwise: lies horizontal
         ys = (fy - fx) * np.sqrt(0.5)
-        ax, ay = w * 0.47, h * 0.46                                   # half the scope's width and height
-        t = min(40.0 * ay, 0.95 * ax / max(1e-4, float(np.abs(xs).max())), 0.95 * ay / max(1e-4, float(np.abs(ys).max())))
+        ax, ay = w * 0.47, h * 0.46  # half the scope's width and height
+        t = min(
+            40.0 * ay, 0.95 * ax / max(1e-4, float(np.abs(xs).max())), 0.95 * ay / max(1e-4, float(np.abs(ys).max()))
+        )
         self.g = self.g + (t - self.g) * (0.5 if t < self.g else 0.08) if self.g else t
-        g = min(self.g, t)                                            # one gain in pixels, never past this frame's fit
+        g = min(self.g, t)  # one gain in pixels, never past this frame's fit
         u, v = xs * g, ys * g
-        rad = np.hypot(u / ax, v / ay)                                # within 0.95
+        rad = np.hypot(u / ax, v / ay)  # within 0.95
         safe = np.maximum(rad, 1e-9)
         sc = np.where(rad > 0, np.arcsinh(self.LOG_K * rad / 0.95) / np.arcsinh(self.LOG_K) * 0.95 / safe, 1.0)
         return np.column_stack([w / 2 + u * sc, h / 2 - v * sc])
@@ -234,5 +245,12 @@ class XY:
         else:
             self._glow[-1] = (self._glow[-1][0], pts)
         self._glow = [f for f in self._glow[:-1] if now - f[0] < self.GLOW_S] + self._glow[-1:]
-        return [(p, 1.0 if j == len(self._glow) - 1 else self.GLOW_START * float(np.exp(-(now - t0) / (self.GLOW_S / self.GLOW_DIV))))
-                for j, (t0, p) in enumerate(self._glow)]
+        return [
+            (
+                p,
+                1.0
+                if j == len(self._glow) - 1
+                else self.GLOW_START * float(np.exp(-(now - t0) / (self.GLOW_S / self.GLOW_DIV))),
+            )
+            for j, (t0, p) in enumerate(self._glow)
+        ]

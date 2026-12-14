@@ -1,5 +1,6 @@
 """The room report (report.py), on simulated rooms with a known decay time, a known echo, modes at known frequencies,
 and on pure decaying noise: what the same sweeps say about the room besides its bass peaks."""
+
 import numpy as np
 import pytest
 
@@ -42,7 +43,7 @@ def test_band_filter_does_not_wrap_energy_round_to_the_end():
     x = np.zeros(RATE)
     x[100] = 1.0
     y = report.bandpass(x, RATE, 88, 177)
-    assert np.abs(y[-RATE // 10:]).max() < 1e-4 * np.abs(y).max()
+    assert np.abs(y[-RATE // 10 :]).max() < 1e-4 * np.abs(y).max()
 
 
 def test_decay_of_a_simulated_room(lively):
@@ -50,7 +51,7 @@ def test_decay_of_a_simulated_room(lively):
     bands = {b["band"]: b["rt60"] for b in r["decay"]}
     for fc in MID:
         assert abs(bands[fc] - 0.4) <= 0.06, (fc, bands[fc])
-    assert bands[125] > 1.3 * bands[1000]                         # the bass lingers
+    assert bands[125] > 1.3 * bands[1000]  # the bass lingers
     assert r["character"]["word"] == "balanced" and abs(r["character"]["rt60"] - 0.4) < 0.05
     assert any(t["kind"] == "bass-lingers" for t in r["tips"])
 
@@ -66,10 +67,10 @@ def test_echo_found_at_its_delay_and_level(lively):
 
 
 def test_random_echoes_are_not_shared():
-    room = SimRoom(seed=4)                                      # each position its own reflection, 4-9 ms
+    room = SimRoom(seed=4)  # each position its own reflection, 4-9 ms
     ms = measure(room)
     per = [report.echoes(m.long, RATE, int(0.002 * RATE)) for m in ms]
-    for k, es in enumerate(per):                                # but each position's own is found
+    for k, es in enumerate(per):  # but each position's own is found
         g, d = room._refl[k]
         assert any(abs(e["delay_ms"] - d * 1000) <= 0.1 for e in es), (k, d, es)
     assert report.shared_echoes(per) == []
@@ -110,6 +111,7 @@ def test_without_reverb_or_echoes_nothing_is_made_up():
 def test_character_words():
     def bands(rt):
         return [{"band": 500, "rt60": rt}, {"band": 1000, "rt60": rt}]
+
     assert report.character(bands(0.2))["word"] == "dry"
     assert report.character(bands(0.45))["word"] == "balanced"
     assert report.character(bands(0.9))["word"] == "lively"

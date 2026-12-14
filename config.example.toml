@@ -1,6 +1,6 @@
 # piplayer settings. Copy to ~/.config/piplayer/config.toml (deploy/install.sh does this) and edit.
 
-# What flacmn on the phone calls this deck, as it shows a computer by its name: "Sam's flacmn deck pro".
+# What flacmn on the phone calls this deck, as it shows a computer by its name: "Sam's flacmn deck".
 name = "flacmn deck"
 # kind = "server"            # the streaming service alone on an always-on computer (docs/server.md; or --server)
 
@@ -52,7 +52,7 @@ a = 22
 b = 23
 sw = 27
 
-# Room tuning: the phone measures the room, the player cuts its bass peaks with CamillaDSP (spcmn/plans/room-tuning.md).
+# Room tuning: the phone measures the room, the player cuts its bass peaks with CamillaDSP.
 # The phone measures, the deck cuts: deploy/piplayer-room.service runs it, CamillaDSP (deploy/camilladsp.service) filters.
 [room]
 port = 8791

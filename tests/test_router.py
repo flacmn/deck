@@ -29,24 +29,34 @@ class FakeIGD:
                 self.wfile.write(body)
 
             def do_GET(self):
-                self.send(200, b"""<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device>
+                self.send(
+                    200,
+                    b"""<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device>
                   <deviceType>urn:schemas-upnp-org:device:InternetGatewayDevice:1</deviceType><deviceList><device>
                   <deviceType>urn:schemas-upnp-org:device:WANDevice:1</deviceType><deviceList><device>
                   <deviceType>urn:schemas-upnp-org:device:WANConnectionDevice:1</deviceType><serviceList><service>
                   <serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType>
                   <controlURL>/ctl/IPConn</controlURL></service></serviceList>
-                  </device></deviceList></device></deviceList></device></root>""")
+                  </device></deviceList></device></deviceList></device></root>""",
+                )
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"])).decode()
                 action = self.headers["SOAPAction"].strip('"').split("#")[1]
                 f = dict(re.findall(r"<(New\w+)>([^<]*)</", body))
-                ok = lambda inner="": self.send(200, (  # noqa: E731
-                    '<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>'
-                    f'<u:{action}Response xmlns:u="x">{inner}</u:{action}Response></s:Body></s:Envelope>').encode())
-                fault = lambda code: self.send(500, f"<s:Envelope><s:Body><s:Fault><detail><UPnPError>"  # noqa: E731
-                                                    f"<errorCode>{code}</errorCode></UPnPError></detail></s:Fault>"
-                                                    f"</s:Body></s:Envelope>".encode())
+                ok = lambda inner="": self.send(
+                    200,
+                    (  # noqa: E731
+                        '<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>'
+                        f'<u:{action}Response xmlns:u="x">{inner}</u:{action}Response></s:Body></s:Envelope>'
+                    ).encode(),
+                )
+                fault = lambda code: self.send(
+                    500,
+                    f"<s:Envelope><s:Body><s:Fault><detail><UPnPError>"  # noqa: E731
+                    f"<errorCode>{code}</errorCode></UPnPError></detail></s:Fault>"
+                    f"</s:Body></s:Envelope>".encode(),
+                )
                 if action == "GetExternalIPAddress":
                     return ok(f"<NewExternalIPAddress>{igd.external}</NewExternalIPAddress>")
                 if action == "AddPortMapping":
@@ -80,6 +90,7 @@ def igd():
     def make(**kw):
         made.append(FakeIGD(**kw))
         return made[-1]
+
     yield make
     for g in made:
         g.close()
@@ -111,9 +122,14 @@ class FakeNatPmp:
 
 
 def opener(igd_=None, pmp=None, **kw):
-    kw.setdefault("public_port", 0)                         # 443 first is tested on its own below
-    return Opener(8781, "192.168.1.20", gateways=[igd_.location] if igd_ else [], natpmp=pmp or NatPmp("127.0.0.1", 9,
-                                                                                                         timeout=0.2), **kw)
+    kw.setdefault("public_port", 0)  # 443 first is tested on its own below
+    return Opener(
+        8781,
+        "192.168.1.20",
+        gateways=[igd_.location] if igd_ else [],
+        natpmp=pmp or NatPmp("127.0.0.1", 9, timeout=0.2),
+        **kw,
+    )
 
 
 def test_upnp_opens_the_port(igd):
@@ -123,7 +139,7 @@ def test_upnp_opens_the_port(igd):
     assert r.status == "ready" and r.public == "81.2.69.160:8781"
     assert g.mappings[8781] == ("192.168.1.20", 8781, "3600")
     assert "81.2.69.160" in r.message and "port 8781 open" in r.message
-    op.check()                                              # renewing keeps the same port
+    op.check()  # renewing keeps the same port
     assert list(g.mappings) == [8781]
     op.close()
     assert g.mappings == {}
@@ -136,7 +152,7 @@ def test_upnp_asks_for_443_first(igd):
     r = op.check()
     assert r.status == "ready" and r.public == "81.2.69.160:443"
     assert g.mappings[443] == ("192.168.1.20", 8781, "3600")
-    op.check()                                              # renewing keeps 443
+    op.check()  # renewing keeps 443
     assert list(g.mappings) == [443]
     op.close()
     assert g.mappings == {}
@@ -146,7 +162,7 @@ def test_upnp_443_taken_falls_back_to_the_usual_port(igd):
     g = igd(taken={443})
     op = opener(g, public_port=443)
     assert op.check().public == "81.2.69.160:8781"
-    op.check()                                              # renewing stays where it is
+    op.check()  # renewing stays where it is
     assert list(g.mappings) == [8781]
 
 
@@ -207,14 +223,14 @@ def test_address_set_by_hand():
 
 
 def test_kind_of():
-    assert kind_of("203.0.113.7") == "unknown"              # a documentation range: not global
+    assert kind_of("203.0.113.7") == "unknown"  # a documentation range: not global
     assert kind_of("8.8.8.8") == "public"
     assert kind_of("100.64.0.1") == "shared" and kind_of("10.0.0.1") == "two_routers" and kind_of("x") == "unknown"
 
 
 def test_every_outcome_has_words():
     for status in ("ready", "manual", "shared", "two_routers", "no_router", "checking", "off"):
-        assert len(explain(status, 8781, "1.2.3.4:8781", "192.168.1.20"))      # terse, but never empty (owner, 2026-12-01)
+        assert len(explain(status, 8781, "1.2.3.4:8781", "192.168.1.20"))  # terse, but never empty
 
 
 def test_bad_description():

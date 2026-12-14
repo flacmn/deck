@@ -37,3 +37,23 @@ piplayer = ["assets/fonts/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "SIM", "UP"]
+ignore = [
+    "E501",     # long lines: comments and strings are wrapped by hand; the formatter wraps code
+    "E741",     # l and r are the left and right channels of the audio
+    "B905",     # zip lengths always match here
+    "SIM115",   # files and sockets kept open on an object, closed by its owner
+    "E731",     # short local lambdas
+    "B023",     # lambdas in a loop that are called inside it
+    "B020",     # the glow's frames replace the points they were made from
+    "B904",     # re-raised as the refusal the phone is told; the cause is not shown to it
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["F811", "E731", "E702", "B007", "B023"]    # pytest fixtures are imported by name; quick one-line helpers

@@ -11,6 +11,7 @@
 Responses are worked out at 48 kHz. CamillaDSP makes its own coefficients from freq, gain and q at its rate, which
 in the bass gives the same curve at 44.1 or 96 kHz.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -22,14 +23,14 @@ from .measure import BAND, GRID, LOW_BANDS, RATE, TARGET_BAND, level, power_aver
 GAIN = (-12.0, -1.0)
 Q = (1.0, 10.0)
 MAX_FILTERS = 8
-THRESHOLD = 3.0                   # dB above the target before a peak is cut
-ABOVE_LIMIT = 1.0                 # dB the cuts may move anything at or above 300 Hz
-NEAR = 2 ** (1 / 12)              # a peak at a position counts if it's within 1/12 octave of the average's
-LOW_FLOOR = 30.0                  # Hz: no correction below this whatever the phone hears
-LOW_CEILING = 80.0                # Hz: a phone that hears no bass below this can't tune the room
-LOW_SNR = 20.0                    # dB over the quiet a third octave needs at most positions to be trusted
-LOW_DROP = 15.0                   # dB below the target where the average curve counts as rolled off
-FIT_TOP = 1000.0                  # the fit also holds the cuts' skirts at 0 dB from 300 Hz up to here
+THRESHOLD = 3.0  # dB above the target before a peak is cut
+ABOVE_LIMIT = 1.0  # dB the cuts may move anything at or above 300 Hz
+NEAR = 2 ** (1 / 12)  # a peak at a position counts if it's within 1/12 octave of the average's
+LOW_FLOOR = 30.0  # Hz: no correction below this whatever the phone hears
+LOW_CEILING = 80.0  # Hz: a phone that hears no bass below this can't tune the room
+LOW_SNR = 20.0  # dB over the quiet a third octave needs at most positions to be trusted
+LOW_DROP = 15.0  # dB below the target where the average curve counts as rolled off
+FIT_TOP = 1000.0  # the fit also holds the cuts' skirts at 0 dB from 300 Hz up to here
 
 
 @dataclass
@@ -74,19 +75,22 @@ def cascade_db(filters, f: np.ndarray, rate: int = RATE) -> np.ndarray:
 
 @dataclass
 class Fit:
-    filters: list                  # [Peaking], lowest first
-    target: float                  # dB: the average's level over 200 Hz-2 kHz
-    average: np.ndarray            # the positions' power average (1/12 octave), dB on GRID
-    before: list                   # each position's flatness (dB RMS from its own target over 20-300 Hz)
+    filters: list  # [Peaking], lowest first
+    target: float  # dB: the average's level over 200 Hz-2 kHz
+    average: np.ndarray  # the positions' power average (1/12 octave), dB on GRID
+    before: list  # each position's flatness (dB RMS from its own target over 20-300 Hz)
     after: list
     notes: list = field(default_factory=list)
-    low: float = BAND[0]           # Hz: no cut centred below this (the phone's low limit)
+    low: float = BAND[0]  # Hz: no cut centred below this (the phone's low limit)
 
     def as_dict(self) -> dict:
-        return {"filters": [p.as_dict() for p in self.filters], "target": round(self.target, 2),
-                "low_hz": round(self.low, 1),
-                "flatness": [{"before": round(b, 2), "after": round(a, 2)} for b, a in zip(self.before, self.after)],
-                "notes": self.notes}
+        return {
+            "filters": [p.as_dict() for p in self.filters],
+            "target": round(self.target, 2),
+            "low_hz": round(self.low, 1),
+            "flatness": [{"before": round(b, 2), "after": round(a, 2)} for b, a in zip(self.before, self.after)],
+            "notes": self.notes,
+        }
 
 
 def low_limit(measured, grid: np.ndarray = GRID) -> float:
@@ -156,8 +160,15 @@ def _width_q(c: np.ndarray, grid: np.ndarray, i: int) -> float:
     return float(np.clip(1 / (r - 1 / r) if r > 1 else Q[1], *Q))
 
 
-def _refine(filters: list, anchors: list, desired: np.ndarray, weights: np.ndarray, f: np.ndarray,
-            iters: int = 40, low: float = BAND[0]) -> list:
+def _refine(
+    filters: list,
+    anchors: list,
+    desired: np.ndarray,
+    weights: np.ndarray,
+    f: np.ndarray,
+    iters: int = 40,
+    low: float = BAND[0],
+) -> list:
     """Least squares on all the cuts at once (Levenberg-Marquardt, kept inside the bounds): each cut's frequency,
     gain and Q. Each cut stays on its own peak (`anchors`: the peak's frequency and its first-guess Q): within 1/12
     octave of it, and no more than twice as wide, so one wide cut can't take over the shallow ground between two."""
@@ -165,17 +176,27 @@ def _refine(filters: list, anchors: list, desired: np.ndarray, weights: np.ndarr
         return filters
     fa = np.array([a[0] for a in anchors])
     qa = np.array([a[1] for a in anchors])
-    lo = np.column_stack([np.log(np.maximum(max(BAND[0], low), fa / NEAR)), np.full(len(fa), GAIN[0]),
-                          np.log(np.maximum(Q[0], np.minimum(qa / 2, Q[1])))]).ravel()
-    hi = np.column_stack([np.log(np.minimum(BAND[1], fa * NEAR)), np.full(len(fa), GAIN[1]),
-                          np.full(len(fa), np.log(Q[1]))]).ravel()
-    x = np.column_stack([np.log([p.freq for p in filters]), [p.gain for p in filters], np.log([p.q for p in filters])]).ravel()
+    lo = np.column_stack(
+        [
+            np.log(np.maximum(max(BAND[0], low), fa / NEAR)),
+            np.full(len(fa), GAIN[0]),
+            np.log(np.maximum(Q[0], np.minimum(qa / 2, Q[1]))),
+        ]
+    ).ravel()
+    hi = np.column_stack(
+        [np.log(np.minimum(BAND[1], fa * NEAR)), np.full(len(fa), GAIN[1]), np.full(len(fa), np.log(Q[1]))]
+    ).ravel()
+    x = np.column_stack(
+        [np.log([p.freq for p in filters]), [p.gain for p in filters], np.log([p.q for p in filters])]
+    ).ravel()
     x = np.clip(x, lo, hi)
     sw = np.sqrt(weights)
 
     def unpack(v):
-        return [Peaking(float(np.clip(np.exp(v[k]), *BAND)), float(v[k + 1]), float(np.clip(np.exp(v[k + 2]), *Q)))
-                for k in range(0, len(v), 3)]
+        return [
+            Peaking(float(np.clip(np.exp(v[k]), *BAND)), float(v[k + 1]), float(np.clip(np.exp(v[k + 2]), *Q)))
+            for k in range(0, len(v), 3)
+        ]
 
     def resid(v):
         return sw * (cascade_db(unpack(v), f) - desired)
@@ -206,8 +227,9 @@ def _refine(filters: list, anchors: list, desired: np.ndarray, weights: np.ndarr
     return unpack(x)
 
 
-def fit(curves, grid: np.ndarray = GRID, max_filters: int = MAX_FILTERS, threshold: float = THRESHOLD,
-        low: float = BAND[0]) -> Fit:
+def fit(
+    curves, grid: np.ndarray = GRID, max_filters: int = MAX_FILTERS, threshold: float = THRESHOLD, low: float = BAND[0]
+) -> Fit:
     """The cuts for these positions' responses (each 1/12-octave smoothed, dB on grid), none centred below `low`
     (the session's low_limit: where the phone stops hearing the bass clearly)."""
     curves = [np.asarray(c, float) for c in curves]
@@ -222,8 +244,8 @@ def fit(curves, grid: np.ndarray = GRID, max_filters: int = MAX_FILTERS, thresho
     m = (grid >= BAND[0]) & (grid <= FIT_TOP)
     f = grid[m]
     inband = f <= BAND[1]
-    desired = np.where(inband, -np.maximum(excess[m], 0.0), 0.0)     # cut what is above the target, nothing else
-    desired[f < low] = 0.0                                             # nor where the phone can't be trusted
+    desired = np.where(inband, -np.maximum(excess[m], 0.0), 0.0)  # cut what is above the target, nothing else
+    desired[f < low] = 0.0  # nor where the phone can't be trusted
     weights = np.where(inband, 1.0, 4.0)
 
     def shows_at(i: int) -> int:
@@ -231,7 +253,7 @@ def fit(curves, grid: np.ndarray = GRID, max_filters: int = MAX_FILTERS, thresho
         return sum(1 for e in pos_excess if e[near].max() >= threshold)
 
     # peaks that show at only a few positions are left alone, and the fit is kept off them
-    for i, h in _peaks(excess, grid, threshold, low):
+    for i, _h in _peaks(excess, grid, threshold, low):
         n = shows_at(i)
         if n * 2 <= len(curves):
             notes.append(f"A peak at {grid[i]:.0f} Hz shows at only {n} of {len(curves)} positions: left alone.")
@@ -273,9 +295,9 @@ def _shrink(filters: list, k: int, notes: list, why: str) -> list:
     g = p.gain / 2
     if g > GAIN[1]:
         notes.append(f"The cut at {p.freq:.0f} Hz was dropped: {why}.")
-        return filters[:k] + filters[k + 1:]
+        return filters[:k] + filters[k + 1 :]
     notes.append(f"The cut at {p.freq:.0f} Hz was halved to {g:.1f} dB: {why}.")
-    return filters[:k] + [Peaking(p.freq, g, p.q)] + filters[k + 1:]
+    return filters[:k] + [Peaking(p.freq, g, p.q)] + filters[k + 1 :]
 
 
 def _limit_above(filters: list, notes: list) -> list:
@@ -297,8 +319,9 @@ def _check_positions(filters: list, curves: list, before: list, grid: np.ndarray
         if not filters or not worse:
             break
         j = max(worse, key=lambda j: after[j] - before[j])
-        without = [flatness(curves[j] + cascade_db(filters[:k] + filters[k + 1:], grid), grid)
-                   for k in range(len(filters))]
+        without = [
+            flatness(curves[j] + cascade_db(filters[:k] + filters[k + 1 :], grid), grid) for k in range(len(filters))
+        ]
         k = int(np.argmin(without))
         filters = _shrink(filters, k, notes, f"it made position {j + 1} less even")
     return filters

@@ -5,8 +5,10 @@ The song is decoded once, in the background, by ffmpeg (at `nice` 10) to 8 kHz m
 long song never sits in memory. The shape is kept by the file's signature in `waves/` beside the library cache (one
 small .npy a song), never on the music drive. Until it's ready, or without ffmpeg, the screen draws a plain bar.
 """
+
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import shutil
@@ -19,9 +21,9 @@ import numpy as np
 
 from .verify import NICE
 
-RATE = 8000                       # enough for loudness, and quick to decode on the Pi
-BLOCK = 400                       # samples measured at a time (50 ms)
-SLICES = 512                      # what's kept per song; the screen has room for about 150 bars
+RATE = 8000  # enough for loudness, and quick to decode on the Pi
+BLOCK = 400  # samples measured at a time (50 ms)
+SLICES = 512  # what's kept per song; the screen has room for about 150 bars
 
 
 def shape(sq: np.ndarray, n: int = SLICES) -> np.ndarray:
@@ -48,31 +50,50 @@ def bars(s: np.ndarray, n: int) -> np.ndarray:
 
 def blocks(pcm: np.ndarray) -> np.ndarray:
     """16-bit mono samples -> the mean square of each whole BLOCK."""
-    x = pcm[:len(pcm) // BLOCK * BLOCK].astype(np.float32).reshape(-1, BLOCK) / 32768.0
+    x = pcm[: len(pcm) // BLOCK * BLOCK].astype(np.float32).reshape(-1, BLOCK) / 32768.0
     return (x * x).mean(axis=1)
 
 
 # below the music on the drive as well as the CPU: idle-class I/O where ionice exists (Linux, the deck)
 LOW = (["ionice", "-c3"] if shutil.which("ionice") else []) + NICE
-TIMEOUT = 120.0                    # s one song's decode may take before it's given up (a stuck drive, say)
+TIMEOUT = 120.0  # s one song's decode may take before it's given up (a stuck drive, say)
 
 
 def decode(path: str, ffmpeg: str = "ffmpeg", stop=lambda: False, timeout: float = TIMEOUT) -> np.ndarray | None:
     """The song's mean squares per block, read from ffmpeg as it decodes; None when it can't be read, ffmpeg fails
     (a truncated file mustn't keep a partial shape), it takes over `timeout` s, or `stop()`."""
     try:
-        p = subprocess.Popen(LOW + [ffmpeg, "-v", "error", "-nostdin", "-i", path, "-map", "0:a:0", "-ac", "1",
-                                     "-ar", str(RATE), "-f", "s16le", "-"],
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        p = subprocess.Popen(
+            LOW
+            + [
+                ffmpeg,
+                "-v",
+                "error",
+                "-nostdin",
+                "-i",
+                path,
+                "-map",
+                "0:a:0",
+                "-ac",
+                "1",
+                "-ar",
+                str(RATE),
+                "-f",
+                "s16le",
+                "-",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
     except OSError:
         return None
     out, rem = [], b""
     gone = time.monotonic() + timeout
-    timer = threading.Timer(timeout, p.kill)                       # a read blocked on a stuck ffmpeg ends too
+    timer = threading.Timer(timeout, p.kill)  # a read blocked on a stuck ffmpeg ends too
     timer.daemon = True
     timer.start()
     try:
-        while chunk := p.stdout.read(BLOCK * 2 * 80):               # 4 s of song at a time
+        while chunk := p.stdout.read(BLOCK * 2 * 80):  # 4 s of song at a time
             if stop() or time.monotonic() > gone:
                 return None
             data = rem + chunk
@@ -107,7 +128,7 @@ class Waves:
     def __init__(self, dir_: str | None = None, keep: int = 16):
         self.dir, self.keep = dir_, keep
         self.ffmpeg = shutil.which("ffmpeg")
-        self.have: OrderedDict = OrderedDict()            # full path -> shape, or None when it couldn't be read
+        self.have: OrderedDict = OrderedDict()  # full path -> shape, or None when it couldn't be read
         self._want: str | None = None
         self._busy = False
         self._lock = threading.Lock()
@@ -127,7 +148,7 @@ class Waves:
     def _run(self):
         try:
             self._loop()
-        finally:                                           # whatever went wrong, a later get() starts a new thread
+        finally:  # whatever went wrong, a later get() starts a new thread
             with self._lock:
                 self._busy = False
 
@@ -142,7 +163,7 @@ class Waves:
                 continue
             s = self.load(path, lambda: self._want not in (None, path))
             if s is None and self._want not in (None, path):
-                continue                                   # dropped for another song, not failed: ask again later
+                continue  # dropped for another song, not failed: ask again later
             with self._lock:
                 self.have[path] = s
                 while len(self.have) > self.keep:
@@ -156,11 +177,9 @@ class Waves:
                 return np.load(kept, allow_pickle=False).astype(np.float32) / 255.0
             except FileNotFoundError:
                 pass
-            except Exception:                              # empty or corrupt (EOFError, ValueError...): read it again
-                try:
+            except Exception:  # empty or corrupt (EOFError, ValueError...): read it again
+                with contextlib.suppress(OSError):
                     os.remove(kept)
-                except OSError:
-                    pass
         sq = decode(path, self.ffmpeg, stop) if self.ffmpeg else None
         if sq is None or not len(sq):
             return None

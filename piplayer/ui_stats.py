@@ -23,7 +23,7 @@ class StatsMixin:
         ink = self.ground_ink()
         st = self.lib.stats()
         tot = st["total"] or 1
-        y0 = self.head("Library stats", f"{st['total']} albums · {human_size(st['size'])}")
+        y0 = self.head("Library stats", f"{st['total']} albums   {human_size(st['size'])}")
         g.hline(0, layout.W, y0 - 1, ink.line)
         g.vline(layout.W - 190, y0, H, ink.line)
         y = y0 + 14

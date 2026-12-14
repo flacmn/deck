@@ -66,8 +66,8 @@ class NowMixin:
         a = p.current_album
         if not a:
             ink = self.ground_ink()
-            g.text("Nothing playing", layout.W / 2, 140, 15, ink.ink, align="center")
-            g.text("Push the right knob on an album", layout.W / 2, 164, 12, ink.ink2, align="center")
+            g.text("Nothing playing", 16, 50, 15, ink.ink, bold=True)  # left-aligned: heading, then one grey line
+            g.text("Push the right knob on an album", 16, 74, 12, ink.ink2, maxw=layout.W - 32)
             return
         if self.scope_tab:
             self.draw_scope(a, 12, 12, layout.W - 24, H - 24)
@@ -77,7 +77,7 @@ class NowMixin:
         self.wash(colour, 0, 0, layout.W, H)
         self.art.draw(p.album, 16, 16, 220)
         q, word, note = shown(a)
-        long = bool(note) and self.g.width(f"{word} · {note}", 10, mono=True) + 10 > layout.W - 16 - 252
+        long = bool(note) and self.g.width(f"{word}   {note}", 10, mono=True) + 10 > layout.W - 16 - 252
         notes = self._wrap(note, 10, layout.W - 16 - 252, False, 2, mono=True) if long else []
         self.draw_info(a, p, 252, 16, layout.W - 16 - 252, 220 - 34 - 13 * len(notes), ink)
         if not p.playing:  # paused: a large pause sign over the cover, readable across the room
@@ -143,7 +143,7 @@ class NowMixin:
         parts = [
             (a.tracks[p.track].title, 22, 1, True, 1.2),
             (a.title, 15, 1, False, 1.25),
-            (a.artist + (f" · {a.year}" if a.year else ""), 15, 2, False, 1.25),
+            (a.artist + (f"   {a.year}" if a.year else ""), 15, 2, False, 1.25),
         ]
         for s in [1 - 0.04 * i for i in range(13)]:  # 100% down to 52%
             blocks = [

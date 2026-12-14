@@ -129,8 +129,9 @@ class LibraryMixin:
     def empty(self, y0):
         g = self.g
         ink = self.ground_ink()
-        g.text("No music found", layout.W / 2, 150, 13, ink.ink, align="center")
-        g.text(self.lib.root, layout.W / 2, 170, 10, ink.ink2, align="center", maxw=layout.W - 40, mono=True)
+        g.text("No music found", 14, y0 + 30, 15, ink.ink, bold=True)  # heading, one grey line, the way to fill it
+        g.text(f"Nothing in {self.lib.root}", 14, y0 + 54, 11, ink.ink2, maxw=layout.W - 28)
+        g.text("Send albums from flacmn on your computer or phone", 14, y0 + 76, 12, ink.ink, maxw=layout.W - 28)
 
     def draw_albums(self, t):
         A = self.lib.albums
@@ -142,7 +143,7 @@ class LibraryMixin:
 
         def card(k, x, y, side, ink):
             a = A[order[k]]
-            self.card(order[k], x, y, side, ink, a.title, " · ".join(v for v in (a.artist, a.year) if v))
+            self.card(order[k], x, y, side, ink, a.title, "   ".join(v for v in (a.artist, a.year) if v))
 
         self.cards("Albums", "", n, card)
 

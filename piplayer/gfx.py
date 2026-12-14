@@ -170,10 +170,10 @@ class Gfx:
 
     def quality(self, a, x, cy, ink: Ink, align="left", size=10, fmt=True, maxw=None) -> float:
         """An album's quality as a dot and its word (Hi-res, Lossless or Compressed: `shown`), in mono, with its format
-        (and units) after it, then where it came from and what the check found: "Lossless · FLAC 24 bit 96 kHz ·
-        Upscaled from a CD"."""
+        (and units) after it, then where it came from and what the check found, as spaced words: "Lossless   FLAC 24 bit
+        96 kHz   Upscaled from a CD"."""
         q, word, note = shown(a)
-        text = " · ".join(t for t in (word, with_units(a.fmt) if fmt else "", note) if t)
+        text = "   ".join(t for t in (word, with_units(a.fmt) if fmt else "", note) if t)
         if maxw is not None:
             text = self.fit(text, size, maxw - 10, mono=True)
         w = self.width(text, size, mono=True) + 10

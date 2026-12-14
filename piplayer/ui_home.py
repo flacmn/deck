@@ -227,7 +227,7 @@ class HomeMixin:
             cy = H - 90 if idle else 190
             w = half - 28
             g.text("Pair your phone", 14, cy, 12, ink.ink, bold=True, maxw=w)
-            g.text("Type this code in flacmn on your phone.", 14, cy + 17, 10, ink.ink2, maxw=w)
+            g.text("Type this code on your phone: flacmn › Devices.", 14, cy + 17, 10, ink.ink2, maxw=w)
             g.text(f"{code[:3]} {code[3:]}", 14, cy + 38, 16, ink.ink, bold=True, mono=True)
             addr = self.address()  # desktop's Send Music asks for the address as well
             g.text(f"Ready at {addr}" if addr else "Ready", 14, cy + 58, 10, ink.ink2, maxw=w)

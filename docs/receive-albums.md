@@ -116,11 +116,11 @@ A fresh `deploy/install.sh` sets all this up (`--mpd-conf` writes the new `/etc/
 
 ### Moving an existing deck over (once, by hand)
 
-For the owner's deck (Pi 4, user `spcmn`, code copied to `~/flacmn-pi`: see [pi-access.md](pi-access.md)). The
+For a deck set up before this (code copied to `~/flacmn-pi`). The
 library cache is kept, so nothing is read again but the albums received.
 
-1. Copy the new code over, as in pi-access.md (`rsync -a --exclude .venv --exclude '*.egg-info' --exclude __pycache__
-   ./ spcmn@192.168.100.116:flacmn-pi/`).
+1. Copy the new code over (`rsync -a --exclude .venv --exclude '*.egg-info' --exclude __pycache__
+   ./ <user>@<deck address>:flacmn-pi/`).
 2. On the Pi, make the received folder:
    ```bash
    mkdir -p ~/flacmn/received && chmod 755 ~/flacmn/received

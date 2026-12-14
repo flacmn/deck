@@ -1,0 +1,39 @@
+[project]
+name = "piplayer"
+version = "0.1.0"
+description = "Knob-driven music player for a 480x320 screen on a Raspberry Pi, with MPD playback and a live oscilloscope"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "TRADEMARKS.md"]
+requires-python = ">=3.11"
+dependencies = [
+    "pygame-ce>=2.4",       # LGPL-2.1, dynamically linked
+    "numpy>=1.24",          # BSD
+    "python-mpd2>=3.1",     # LGPL-3.0; MPD itself is a separate GPL program reached over its socket
+    "tinytag>=2.0",         # MIT; tags for non-FLAC files
+]
+
+[project.optional-dependencies]
+pi = ["gpiozero>=2.0"]      # BSD; on Raspberry Pi OS prefer the apt packages python3-gpiozero and python3-lgpio
+room = ["zeroconf>=0.130"]  # LGPL-2.1+ (with ifaddr, MIT); Bonjour for room tuning's service, found by the phone
+# the streaming server on an always-on computer (piplayer.server, docs/server.md): Bonjour where avahi and dns-sd
+# aren't (Windows, a bare Linux), and the away port's certificate where openssl isn't (Windows)
+server = ["zeroconf>=0.130", "cryptography>=42"]    # LGPL-2.1+ (separate, replaceable); Apache-2.0 or BSD
+dev = ["pytest"]
+
+[project.scripts]
+piplayer = "piplayer.__main__:main"
+flacmn-server = "piplayer.server:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["piplayer", "piplayer.room"]
+
+[tool.setuptools.package-data]
+piplayer = ["assets/fonts/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]

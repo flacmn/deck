@@ -1,0 +1,18 @@
+# systemd unit: starts piplayer full screen at boot, straight on the panel (no desktop).
+# deploy/install.sh fills in @USER@ and @DIR@ and installs it to /etc/systemd/system/.
+[Unit]
+Description=piplayer (knob music player)
+After=mpd.service systemd-user-sessions.service
+Wants=mpd.service
+
+[Service]
+User=@USER@
+SupplementaryGroups=video render input gpio
+WorkingDirectory=@DIR@
+Environment=SDL_VIDEODRIVER=kmsdrm
+ExecStart=@DIR@/.venv/bin/python -m piplayer
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

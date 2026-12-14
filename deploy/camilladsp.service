@@ -1,0 +1,16 @@
+# systemd unit: CamillaDSP, the filter room correction plays through (spcmn/plans/room-tuning.md). GPL-3, a separate
+# program like MPD, reached only over its websocket on 127.0.0.1. It starts idle (--wait), holding no sound device,
+# until piplayer/room/chain.py gives it the correction; Stop frees the DAC again. deploy/install.sh fills in @USER@.
+[Unit]
+Description=CamillaDSP (flacmn deck room correction)
+After=sound.target
+
+[Service]
+User=@USER@
+SupplementaryGroups=audio
+ExecStart=/usr/local/bin/camilladsp --wait --address 127.0.0.1 --port 1234 --loglevel warn
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

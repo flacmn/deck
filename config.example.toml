@@ -1,0 +1,68 @@
+# piplayer settings. Copy to ~/.config/piplayer/config.toml (deploy/install.sh does this) and edit.
+
+# What flacmn on the phone calls this deck, as it shows a computer by its name: "Sam's flacmn deck pro".
+name = "flacmn deck"
+# kind = "server"            # the streaming service alone on an always-on computer (docs/server.md; or --server)
+
+# The music drive, read only.
+music_dir = "/mnt/music"
+cache_dir = "~/.cache/piplayer"
+# Albums sent to the deck from the phone or desktop flacmn, kept on the SD card (docs/receive-albums.md).
+received_dir = "~/flacmn/received"
+
+[mpd]
+host = "localhost"          # or a unix socket path such as "/run/mpd/socket"
+port = 6600
+fifo = "/tmp/mpd.fifo"      # MPD's fifo output (deploy/mpd.conf); the oscilloscope reads it
+# MPD's music_directory is /var/lib/piplayer/music, with two links in it: "drive" to music_dir and "received" to
+# received_dir (deploy/install.sh makes them). Set drive_uri = "" if MPD's music_directory is music_dir itself.
+drive_uri = "drive"
+received_uri = "received"
+
+[display]
+scale = 0                   # 0 fits the screen; 2 for a Retina development window
+fullscreen = true
+fps = 60                    # while the oscilloscope is on screen; other screens run at 30
+appearance = "light"        # light or dark while nothing is loaded (Home's Appearance switches it and remembers)
+width = 0                   # layout width in units, height 320 (0: fill the screen; 800 x 480 is 533)
+idle = 10                   # seconds without a knob before the screen sleeps to the 2D scope (0: never)
+
+# Streaming to flacmn on the phone (python -m piplayer.phone, or the piplayer-phone service).
+[phone]
+port = 8780                 # kept the same, so an address typed into the phone keeps working
+pairings = "~/.local/share/piplayer/phones.json"
+away = true                 # stream away from home too, straight through your router (no server involved)
+away_port = 8781            # the encrypted port the router is asked to open (UPnP or NAT-PMP)
+away_public_port = 443       # asked for on the router first (gets through Wi-Fi that lets only web traffic out); 0: away_port
+away_address = ""           # only if you forward the port by hand: "your-home.example.net:8781" or "203.0.113.7:8781"
+
+# BCM pin numbers for the two rotary encoders (a, b) and their push switches (sw).
+# These stay clear of I2S (GPIO 18-21) and I2C (GPIO 2, 3), which HiFiBerry DACs use.
+[knobs]
+gpio = true
+flip = false                # true if turning clockwise goes the wrong way
+
+[knobs.left]                # volume; push: play/pause, twice: next track, three times: back
+a = 5
+b = 6
+sw = 13
+
+[knobs.right]               # scroll or seek; push: select or scope style; hold: back
+a = 22
+b = 23
+sw = 27
+
+# Room tuning: the phone measures the room, the player cuts its bass peaks with CamillaDSP (spcmn/plans/room-tuning.md).
+# The phone measures, the deck cuts: deploy/piplayer-room.service runs it, CamillaDSP (deploy/camilladsp.service) filters.
+[room]
+port = 8791
+positions = 5               # spots around the seat, within about half a metre
+sweep = 8.0                 # seconds
+level = -12.0               # dBFS; never above -6
+device = "auto"             # what the sweep plays through ("auto": the DAC, found at the time)
+# pairings = ""            # "" (the default): the phone link's pairings, so a phone paired once streams and tunes
+camilladsp_config = "~/.config/piplayer/camilladsp.yml"
+camilladsp_version = 3      # 2, 3 or 4: the config's field names differ
+camilladsp_capture = "hw:Loopback,1"
+camilladsp_playback = "auto"   # "auto": the DAC
+samplerate = 96000          # everything is resampled to this while the correction is on (mpd.conf's "Room correction" output)

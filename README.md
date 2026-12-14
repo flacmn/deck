@@ -1,11 +1,12 @@
 # flacmn deck™
 
-A knob-driven music player for a Raspberry Pi: your own library on a small screen, every album washed in its own
-colour, with its quality in a word and a live oscilloscope of the music. It also streams the library to flacmn on the
-phone, and takes albums sent from the phone and from flacmn on the desktop.
+A music player for a Raspberry Pi with a small screen and two knobs. It plays your own music library, shows each
+album in a colour taken from its cover, shows the album's quality in one word, and draws an oscilloscope of the music
+as it plays. It also streams the library to flacmn on the phone, and receives albums sent from the phone and from
+flacmn on the desktop.
 
-This repo also provides **flacmn server**, the headless version of the Deck's phone-facing streaming service.
-Both run `piplayer.phone`. See [the server guide](docs/server.md) for an always-on computer.
+This repo also provides **flacmn server**: the deck's streaming service on its own, with no screen or knobs, for any
+computer that stays on. Both run `piplayer.phone`. See [the server guide](docs/server.md) for an always-on computer.
 
 | | |
 |---|---|
@@ -23,7 +24,7 @@ desktop and flacmn on the phone.
 - **The scope** reads MPD's FIFO output (raw 44.1 kHz 16-bit stereo).
 - **The display** is pygame (SDL2) straight on the panel through KMS/DRM, with no desktop needed. The layout is 320
   units high and as wide as the screen is.
-- **The knobs** are two rotary encoders on GPIO (gpiozero). Anywhere else the keyboard stands in.
+- **The knobs** are two rotary encoders on GPIO (gpiozero). On a computer, the keyboard does the same.
 
 | Knob | Turn | Push | Hold |
 |---|---|---|---|
@@ -82,8 +83,8 @@ open Settings › Connect to flacmn deck or server. Only a paired phone gets any
 .venv/bin/python -m piplayer.phone --music /mnt/music
 ```
 
-`deploy/install.sh` installs it as the `piplayer-phone` service. Away from home the phone connects straight to the
-player through the home router, encrypted, with no server in between ([docs/away-from-home.md](docs/away-from-home.md)).
+`deploy/install.sh` installs it as the `piplayer-phone` service. Away from home the phone connects directly to the
+player through the home router, encrypted, with no other server involved ([docs/away-from-home.md](docs/away-from-home.md)).
 On any computer that stays on, run it as **flacmn server**: `pip install -e ".[server]"`, then
 `python -m piplayer.server install --music ~/Music` ([docs/server.md](docs/server.md)). The protocol is in
 [docs/phone-streaming.md](docs/phone-streaming.md), sending albums to the deck in

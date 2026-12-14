@@ -68,27 +68,27 @@ from a real DAC.
 - **An 8 GB system card is enough.** The player's code is ~2 MB and its Python libraries ~130 MB (numpy and pygame,
   measured 2026-10-21); with Raspberry Pi OS Lite and MPD the system is about 3 GB. The music lives on the owner's
   USB drive, not the card. 8 GB cards cost only ~$1 less than 16 GB and are getting harder to find; if they're
-  scarcer or slower than 16 GB at the time of ordering, take 16 GB. Buy A1-rated cards from a known brand: a cheap
-  card that fails is the commonest Pi fault.
+  scarcer or slower than 16 GB at the time of ordering, take 16 GB. Buy A1-rated cards from a known brand: a failed
+  card is the most common Pi fault.
 - **The Zero 2 W is the cheapest board that runs the player.** Measured on a 2.1 GHz Xeon (2026-10-21): the
   start-up wordmark 4 ms a frame, the oscilloscope 0.6 ms, the home and album screens under 0.5 ms, 56 MB of memory
   at peak. A Zero 2 W core is roughly 10–15× slower: about 20 frames a second for the start-up wordmark (it lasts a
   few seconds) and well over the 60 the scope asks for, in a quarter of its 512 MB. **Measure on a real Zero before
   committing.** The original Pi Zero and Zero W are about a quarter of a Zero 2 W's speed: too slow.
 - **A DAC board on the normal model, not a jack.** The Zero 2 W has no audio jack, and a PCM5102A board is the
-  cheapest way out. It's a real DAC, so it sounds clearly better than the Pi 4's jack (which is made from PWM:
+  cheapest option. It's a real DAC, so it sounds better than the Pi 4's jack (which is made from PWM:
   hiss at low volume, hi-res converted down). The Pi's own PWM audio through a few resistors would save ~$3 and
-  sound like that jack: not worth it. The Pi 3A+ ($25) has a jack, but the same PWM one.
+  sound like that jack. The Pi 3A+ ($25) has a jack, but the same PWM one.
 - **An HDMI screen on both,** not a cheaper SPI panel (~$10–13): an SPI panel needs display-driver work, manages
-  only 13–25 frames a second, and has to be wired rather than stacked. The HDMI screen costs ~$18 more and just
-  works. It must be powered by USB, not sit on the pin header, which the DAC and knobs need.
+  only 13–25 frames a second, and has to be wired rather than stacked. The HDMI screen costs ~$18 more and needs no
+  driver work. It must be powered by USB, not sit on the pin header, which the DAC and knobs need.
 - **The Raspberry Pi DAC Pro on the premium,** rather than a HiFiBerry: cheaper ($25–30 against $35–46), as good a
   chip, a headphone amp and balanced outputs, and Raspberry Pi's own product (one brand for the "Powered by
   Raspberry Pi" programme). Over the PCM5102A, the gain is in the board around the chip: cleaner power, a better
   output stage, RCA, and hardware volume, so the sound reaches the amplifier unaltered.
 - **The Pi 4 on the premium,** not a Zero 2 W with the DAC Pro (which would sound the same and save ~$20): Ethernet,
   USB 3 with power for a hard drive, and no supply shortage, which streaming needs.
-- **An extruded aluminium box:** looks and feels premium for a fraction of a machined case, and shields the audio.
+- **An extruded aluminium box:** costs less than a machined case, and shields the audio.
 
 **What the Zero 2 W lacks, and how the normal model covers it:**
 - One micro-USB data port, which can't power a hard drive: a USB stick or an SSD (or a powered hub), or a large
@@ -118,11 +118,11 @@ The PCM5102A board → the Zero's header (physical pin numbers):
 | SCK | GND (pin 9), or the board's own SCK solder bridge |
 
 The board's four option pads or jumpers (H1L–H4L): FLT, DEMP and FMT low, **XSMT high**. XSMT is the soft mute: if
-it's low the board stays silent, the commonest reason these boards make no sound. Bare pads need a blob of solder,
+it's low the board stays silent, the most common reason these boards make no sound. Bare pads need a blob of solder,
 or a wire from XSMT to 3.3 V (pin 1). Check with `aplay -l` (it lists `sndrpihifiberry`) and
 `speaker-test -c2 -t wav`.
 
-## The screen: avoid a plain SPI panel if you can
+## The screen: SPI panels
 
 The cheap 3.5″ 480 × 320 panels that sit on the GPIO header (Waveshare 3.5″ (A)/(B) and the many ILI9486 clones) are **SPI** displays. That causes three problems here:
 

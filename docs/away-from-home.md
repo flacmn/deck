@@ -6,10 +6,10 @@ ahead of the phone app's side; [phone-streaming.md](phone-streaming.md) says wha
 ## How it works
 
 Your music stays on the drive plugged into your player, at home. When you're out, the flacmn app on your phone
-connects **straight to your player**, over the internet, through your home router. Nothing sits in between.
+connects **directly to your player**, over the internet, through your home router. No other server is involved.
 
-- **No spcmn server, no account, no subscription.** Your music never passes through us, and we can't see what you
-  play. If spcmn disappeared tomorrow, your player and your phone would keep working exactly as they do now.
+- **No spcmn server, no account, no subscription.** Your music never passes through spcmn, and spcmn can't see what
+  you play. The player and the phone don't depend on any spcmn service.
 - **You pair at home, once.** On your home Wi-Fi, open flacmn on your phone, find your player, and type the 6-digit
   code it shows. Pairing only works at home, so nobody outside can pair with your player.
 - **It's private.** Away from home, everything between your phone and your player is encrypted. Your phone checks
@@ -21,7 +21,7 @@ connects **straight to your player**, over the internet, through your home route
 
 ## Will it work on my internet connection?
 
-The player checks for you when it starts, and the app shows you the answer in plain words (Settings › Away from
+The player checks when it starts, and the app shows the result (Settings › Away from
 home). There are five possible answers:
 
 | What the player found | What it means |
@@ -34,10 +34,10 @@ home). There are five possible answers:
 
 At home, everything works on any connection. Only listening away from home depends on these.
 
-**The real test is from outside.** The player can only see what your router tells it. Turn Wi-Fi off on your
+**Test from outside your home.** The player only knows what your router tells it. Turn Wi-Fi off on your
 phone (so it uses mobile data) and tap **Test away from home**. If that works, you're done.
 
-## Good to know
+## Notes
 
 - **Your home's address can change.** Internet providers sometimes change it, usually rarely. If it changes while
   you're out, your phone can't find the player until it's next on your home Wi-Fi, when it picks up the new address
@@ -50,12 +50,12 @@ phone (so it uses mobile data) and tap **Test away from home**. If that works, y
 - **Lost phone?** On your other phone, Settings › Connect to flacmn deck or server lists the phones paired: Remove the
   lost one. Its pairing stops working at once, at home and away.
 
-## For the technically minded
+## Technical details
 
 - Port 8780 (plain HTTP) answers only devices on your home network, and is the only place a phone can pair.
 - Port 8781 (HTTPS, TLS 1.2 or later, with the player's own certificate) is the one the router sends the connection
   to. The player asks the router for **443** on the outside first (2026-11-26): Wi-Fi at a campus, a hotel or an
-  office often lets only web traffic out, and 443 looks like it. Where 443 is taken, 8781 (or the next free port).
+  office often lets only web traffic out, and 443 is the port web traffic uses. Where 443 is taken, 8781 (or the next free port).
   `away_public_port = 0` asks for 8781 only. It serves only paired phones, which present a token given at pairing.
   The player stores only a hash of each token.
 - If your router has no UPnP or NAT-PMP, forward TCP 8781 yourself and set `away_address` under `[phone]` in

@@ -7,6 +7,7 @@ from the simulated room, and uploading it as the phone would), then prints the p
 
 Only works against a service started with --simulated: a real one plays the sweep and has no recordings to hand out.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -23,6 +24,7 @@ SERVICE = "_flacmn-player._tcp.local."
 def find(timeout: float = 5.0):
     """(host, port, name, id) of the first player found over Bonjour, or None."""
     from zeroconf import ServiceBrowser, Zeroconf
+
     found = []
 
     class Listener:
@@ -30,8 +32,9 @@ def find(timeout: float = 5.0):
             info = zc.get_service_info(type_, name, timeout=2000)
             if info and info.addresses:
                 props = {k.decode(): (v or b"").decode() for k, v in info.properties.items()}
-                found.append((socket.inet_ntoa(info.addresses[0]), info.port, props.get("name", name),
-                              props.get("id", "")))
+                found.append(
+                    (socket.inet_ntoa(info.addresses[0]), info.port, props.get("name", name), props.get("id", ""))
+                )
 
         def update_service(self, *a):
             pass
@@ -112,13 +115,26 @@ def main(argv=None):
         print("  " + n)
     rep = res["report"]
     print(f"\nRoom report: {rep['character']['text']}")
-    print("  Decay: " + ", ".join(f"{b['band'] if b['band'] < 1000 else str(b['band'] // 1000) + 'k'} Hz {b['rt60']:.2f} s"
-                                  for b in rep["decay"]))
+    print(
+        "  Decay: "
+        + ", ".join(
+            f"{b['band'] if b['band'] < 1000 else str(b['band'] // 1000) + 'k'} Hz {b['rt60']:.2f} s"
+            for b in rep["decay"]
+        )
+    )
     for e in rep["echoes"]["shared"]:
-        print(f"  Echo at {e['delay_ms']:.1f} ms ({e['extra_m']:.1f} m further, {e['level_db']:.0f} dB), at {e['positions']} positions")
+        print(
+            f"  Echo at {e['delay_ms']:.1f} ms ({e['extra_m']:.1f} m further, {e['level_db']:.0f} dB), at {e['positions']} positions"
+        )
     for z in rep["sizes"][:2]:
-        print(f"  A dimension of about {z['metres']:.1f} m (bass peak at {z['from_hz']:.0f} Hz"
-              + (f", its multiples at {', '.join(f'{x:.0f}' for x in z['supported_by'])} Hz)" if z["supported_by"] else ")"))
+        print(
+            f"  A dimension of about {z['metres']:.1f} m (bass peak at {z['from_hz']:.0f} Hz"
+            + (
+                f", its multiples at {', '.join(f'{x:.0f}' for x in z['supported_by'])} Hz)"
+                if z["supported_by"]
+                else ")"
+            )
+        )
     for t in rep["tips"]:
         print("  - " + t["text"])
     if not a.no_apply:

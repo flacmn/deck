@@ -1,8 +1,8 @@
 """Album colours chosen by hand on desktop flacmn (the swatches under an album's cover), sent to the deck so it washes
-those albums the same, and sends the same colour on to a phone that streams from it (owner, 2026-11-10).
+those albums the same, and sends the same colour on to a phone that streams from it.
 
 Desktop flacmn posts every colour it has chosen whenever it reaches the deck (`POST /phone/colours`,
-docs/receive-albums.md): the list replaces the last one, so a colour taken off on the computer goes here too. It is
+docs/receive-albums.md): the list replaces the last one, so a colour removed on the computer goes here too. It is
 kept in colours.json beside phones.json, which the screen (piplayer) and the phone's server (piplayer.phone) both read:
 the screen looks at the file's time at most once a second, so a new colour shows without a restart.
 
@@ -10,8 +10,10 @@ An album is found by its folder as the computer names it ("Artist/Album", as an 
 else by its artist and title (case, accents, punctuation and a leading "The" ignored), since the deck's drive needn't
 be laid out as the computer's library is.
 """
+
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -23,7 +25,7 @@ from .library import RECEIVED, Album, _fold
 
 FILE = "colours.json"
 COLOUR = re.compile(r"#[0-9a-fA-F]{6}")
-MOST = 5000                        # albums kept from one post
+MOST = 5000  # albums kept from one post
 
 
 def clean(entries) -> list:
@@ -45,7 +47,7 @@ class Chosen:
     def __init__(self, path: str | None):
         self.path = path
         self._at, self._sig = -1.0, None
-        self._lock = threading.Lock()           # two posts at once write one after the other
+        self._lock = threading.Lock()  # two posts at once write one after the other
         self._by_dir: dict = {}
         self._by_name: dict = {}
 
@@ -56,7 +58,7 @@ class Chosen:
             if self.path:
                 d = os.path.dirname(self.path) or "."
                 os.makedirs(d, exist_ok=True)
-                fd, tmp = tempfile.mkstemp(prefix=".colours-", suffix=".tmp", dir=d)   # its own name per post
+                fd, tmp = tempfile.mkstemp(prefix=".colours-", suffix=".tmp", dir=d)  # its own name per post
                 try:
                     with os.fdopen(fd, "w", encoding="utf-8") as f:
                         json.dump({"version": 1, "albums": rows}, f, indent=1)
@@ -64,13 +66,11 @@ class Chosen:
                         os.fsync(f.fileno())
                     os.replace(tmp, self.path)
                 except BaseException:
-                    try:
+                    with contextlib.suppress(OSError):
                         os.remove(tmp)
-                    except OSError:
-                        pass
                     raise
                 self._sig = self._stat()
-            self._index(rows)                   # this process has them at once, without reading the file back
+            self._index(rows)  # this process has them at once, without reading the file back
         return len(rows)
 
     def _stat(self):
@@ -83,7 +83,9 @@ class Chosen:
 
     def _index(self, rows: list) -> None:
         self._by_dir = {r["album"].strip("/"): r["colour"] for r in rows if r["album"]}
-        self._by_name = {(_fold(r["artist"]), _fold(r["title"])): r["colour"] for r in rows if r["artist"] and r["title"]}
+        self._by_name = {
+            (_fold(r["artist"]), _fold(r["title"])): r["colour"] for r in rows if r["artist"] and r["title"]
+        }
 
     def _load(self) -> None:
         now = time.monotonic()
@@ -108,5 +110,5 @@ class Chosen:
         self._load()
         if not self._by_dir and not self._by_name:
             return ""
-        d = a.dir[len(RECEIVED) + 1:] if a.dir.startswith(RECEIVED + "/") else a.dir
+        d = a.dir[len(RECEIVED) + 1 :] if a.dir.startswith(RECEIVED + "/") else a.dir
         return self._by_dir.get(d) or self._by_name.get((_fold(a.artist), _fold(a.title)), "")

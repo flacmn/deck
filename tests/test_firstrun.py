@@ -46,15 +46,30 @@ def run(root: Path, script: str, **env) -> subprocess.CompletedProcess:
     for name in ("useradd", "usermod", "systemctl", "chown"):
         (stubs / name).write_text(f'#!/bin/sh\necho "{name} $*" >>"{calls}"\n')
         (stubs / name).chmod(0o755)
-    env = {**os.environ, "FLACMN_ROOT": str(root), "FLACMN_TTY": "", "FLACMN_USERADD": str(stubs / "useradd"),
-           "FLACMN_USERMOD": str(stubs / "usermod"), "FLACMN_SYSTEMCTL": str(stubs / "systemctl"),
-           "FLACMN_CHOWN": str(stubs / "chown"), **env}
+    env = {
+        **os.environ,
+        "FLACMN_ROOT": str(root),
+        "FLACMN_TTY": "",
+        "FLACMN_USERADD": str(stubs / "useradd"),
+        "FLACMN_USERMOD": str(stubs / "usermod"),
+        "FLACMN_SYSTEMCTL": str(stubs / "systemctl"),
+        "FLACMN_CHOWN": str(stubs / "chown"),
+        **env,
+    }
     return subprocess.run(["sh", str(script)], env=env, capture_output=True, text=True, timeout=60)
 
 
 def test_first_start_sets_up_and_cleans_the_card(tmp_path):
-    root = card(tmp_path, hostname="kitchen-deck", user="flacmn", model="streamer", wifi_ssid="Home; it's \"5G\"",
-                wifi_password="pa ss\\word'1", wifi_country="GB", ssh_key="ssh-ed25519 AAAAC3Nza me@mac")
+    root = card(
+        tmp_path,
+        hostname="kitchen-deck",
+        user="flacmn",
+        model="streamer",
+        wifi_ssid='Home; it\'s "5G"',
+        wifi_password="pa ss\\word'1",
+        wifi_country="GB",
+        ssh_key="ssh-ed25519 AAAAC3Nza me@mac",
+    )
     boot = root / "boot" / "firmware"
     r = run(root, boot / "firstrun.sh")
     assert r.returncode == 0, (root / "var/log/flacmn-firstrun.log").read_text()
@@ -64,13 +79,13 @@ def test_first_start_sets_up_and_cleans_the_card(tmp_path):
     assert "raspberrypi" not in (root / "etc/hosts").read_text()
     calls = (tmp_path / "calls").read_text()
     assert "useradd -m -s /bin/bash flacmn" in calls
-    assert "usermod -aG sudo flacmn" in calls and "usermod -aG gpio" not in calls      # only groups the image has
+    assert "usermod -aG sudo flacmn" in calls and "usermod -aG gpio" not in calls  # only groups the image has
     assert "systemctl enable ssh" in calls
     assert (root / "etc/sudoers.d/010_flacmn-nopasswd").read_text() == "flacmn ALL=(ALL) NOPASSWD:ALL\n"
 
     wifi = (root / "etc/NetworkManager/system-connections/flacmn-wifi.nmconnection").read_text()
     ssid = bytes(int(b) for b in wifi.split("ssid=")[1].split("\n")[0].strip(";").split(";"))
-    assert ssid.decode() == "Home; it's \"5G\""
+    assert ssid.decode() == 'Home; it\'s "5G"'
     assert "psk=pa ss\\\\word'1\n" in wifi and "key-mgmt=wpa-psk" in wifi
     assert oct((root / "etc/NetworkManager/system-connections/flacmn-wifi.nmconnection").stat().st_mode)[-3:] == "600"
     assert (root / "var/lib/systemd/rfkill/platform-1001:wlan").read_text() == "0\n"
@@ -96,7 +111,7 @@ def test_bad_values_fall_back(tmp_path):
     assert (root / "etc/hostname").read_text() == "flacmn\n"
     conf = (root / "etc/flacmn-deck/setup.conf").read_text()
     assert "FLACMN_USER=flacmn" in conf and "FLACMN_MODEL=deck" in conf
-    assert not (root / "etc/NetworkManager/system-connections/flacmn-wifi.nmconnection").exists()   # Ethernet only
+    assert not (root / "etc/NetworkManager/system-connections/flacmn-wifi.nmconnection").exists()  # Ethernet only
     assert not (root / "home/flacmn/.ssh").exists()
 
 
@@ -108,7 +123,7 @@ def test_online_setup_runs_install_for_the_model_once(tmp_path):
     setup = root / "home/flacmn/flacmn-pi/deploy/deck-setup.sh"
     r = run(root, setup, FLACMN_INSTALL=str(fake), FLACMN_ONLINE="true")
     assert r.returncode == 0, (root / "var/log/flacmn-setup.log").read_text()
-    assert "install --mpd-conf --audio rpi-dacpro" in (tmp_path / "calls").read_text()   # one deck: the DAC Pro
+    assert "install --mpd-conf --audio rpi-dacpro" in (tmp_path / "calls").read_text()  # one deck: the DAC Pro
     assert not (root / "etc/flacmn-deck/setup.conf").exists()
     assert not (root / "etc/systemd/system/multi-user.target.wants/flacmn-deck-setup.service").exists()
     assert "ready" in (root / "var/log/flacmn-setup.log").read_text()
@@ -121,7 +136,7 @@ def test_online_setup_tries_again_after_a_failure(tmp_path):
     fake.write_text("#!/bin/sh\nexit 3\n")
     r = run(root, root / "home/flacmn/flacmn-pi/deploy/deck-setup.sh", FLACMN_INSTALL=str(fake), FLACMN_ONLINE="true")
     assert r.returncode == 1
-    assert (root / "etc/flacmn-deck/setup.conf").exists()                 # the unit runs it again a minute later
+    assert (root / "etc/flacmn-deck/setup.conf").exists()  # the unit runs it again a minute later
 
 
 def test_bundle_holds_what_install_needs(tmp_path):
@@ -129,11 +144,24 @@ def test_bundle_holds_what_install_needs(tmp_path):
     with tarfile.open(tmp_path / "b.tar.gz") as tar:
         names = set(tar.getnames())
         assert tar.getmember("deploy/firstrun.sh").mode == 0o755
-    for needed in ("pyproject.toml", "config.example.toml", "deploy/install.sh", "deploy/audio.sh", "deploy/mpd.conf",
-                   "deploy/piplayer.service", "deploy/piplayer-phone.service", "deploy/99-piplayer-usb.rules",
-                   "deploy/flacmn-deck-setup.service", "deploy/deck-setup.sh", "piplayer/__main__.py",
-                   "deploy/camilladsp.service", "deploy/piplayer-room.service", "piplayer/room/chain.py",
-                   "LICENSE", "BUNDLE.json"):
+    for needed in (
+        "pyproject.toml",
+        "config.example.toml",
+        "deploy/install.sh",
+        "deploy/audio.sh",
+        "deploy/mpd.conf",
+        "deploy/piplayer.service",
+        "deploy/piplayer-phone.service",
+        "deploy/99-piplayer-usb.rules",
+        "deploy/flacmn-deck-setup.service",
+        "deploy/deck-setup.sh",
+        "piplayer/__main__.py",
+        "deploy/camilladsp.service",
+        "deploy/piplayer-room.service",
+        "piplayer/room/chain.py",
+        "LICENSE",
+        "BUNDLE.json",
+    ):
         assert needed in names
     assert not any(n.startswith(("tests/", "docs/", "tools/")) for n in names)
     assert info["version"] and info["size"] < 5_000_000

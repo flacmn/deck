@@ -7,6 +7,7 @@ deck land (docs/receive-albums.md), is watched the same way.
 Mounting the drive is the system's job: deploy/99-piplayer-usb.rules mounts a USB drive's first partition at the
 music folder as it's plugged in.
 """
+
 from __future__ import annotations
 
 import os
@@ -31,8 +32,11 @@ def signature(root: str) -> tuple:
                 seen.append((e.name, e.stat().st_mtime_ns))
                 try:
                     with os.scandir(e.path) as sub:
-                        seen.extend((e.name, s.name, s.stat().st_mtime_ns) for s in sub
-                                    if not s.name.startswith(".") and s.is_dir(follow_symlinks=False))
+                        seen.extend(
+                            (e.name, s.name, s.stat().st_mtime_ns)
+                            for s in sub
+                            if not s.name.startswith(".") and s.is_dir(follow_symlinks=False)
+                        )
                 except OSError:
                     continue
     except OSError:
@@ -43,8 +47,9 @@ def signature(root: str) -> tuple:
 class DriveWatch:
     """Reads the library again when the music folder changes. `status` is what to show meanwhile ("" when idle)."""
 
-    def __init__(self, root: str, cache: str | None, every: float = 5.0, settle: float = 3.0,
-                 received: str | None = None):
+    def __init__(
+        self, root: str, cache: str | None, every: float = 5.0, settle: float = 3.0, received: str | None = None
+    ):
         self.root, self.cache, self.every, self.settle, self.received = root, cache, every, settle, received
         self.status = ""
         self._fresh: Library | None = None
@@ -53,7 +58,7 @@ class DriveWatch:
         self._lock = threading.Lock()
         self._thread = threading.Thread(target=self._run, name="drive-watch", daemon=True)
 
-    def start(self) -> "DriveWatch":
+    def start(self) -> DriveWatch:
         self._thread.start()
         return self
 
@@ -74,7 +79,7 @@ class DriveWatch:
         now = self.signature()
         if now == self._last:
             return False
-        while not self._stop.wait(self.settle):            # still copying: wait until two looks agree
+        while not self._stop.wait(self.settle):  # still copying: wait until two looks agree
             later = self.signature()
             if later == now:
                 break
@@ -86,6 +91,7 @@ class DriveWatch:
 
         def progress(n, total):
             self.status = f"Reading {n} of {total} albums…"
+
         try:
             if os.path.isdir(self.root) or (self.received and os.path.isdir(self.received)):
                 lib = Library.scan(self.root, self.cache, progress, self.received)
@@ -101,6 +107,6 @@ class DriveWatch:
         while not self._stop.wait(self.every):
             try:
                 self.check()
-            except Exception as e:                        # a drive pulled out mid-read: try again next time
+            except Exception as e:  # a drive pulled out mid-read: try again next time
                 self.status = ""
                 print(f"piplayer: couldn't read the library again ({e})", flush=True)

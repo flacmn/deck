@@ -1,6 +1,5 @@
 """Is the quality real? A light check of each lossless album, so the player can say "verified" next to Hi-res, and
-"upsampled" or "from a lossy file" when the files claim more than their audio holds (the market gaps review,
-2026-10-30: "proof of quality you can see").
+"upsampled" or "from a lossy file" when the files claim more than their audio holds (a proof of quality you can see).
 
 The measurement is flacmn's own (desktop flacmn's spectral.py V3, also in checkmn's lossy detector), in numpy alone
 so the Pi stays light: the largest downward step in the average spectrum above 12 kHz. A cliff below 19.5 kHz where
@@ -12,6 +11,7 @@ Three windows of 12 s (the first, middle and last track, at 55 % of each), decod
 the album's files' signature (verify.json beside the library cache), so each album is read once. It runs in the
 background after the library loads, ffmpeg at low priority, and never touches the music drive.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -25,7 +25,7 @@ import numpy as np
 
 try:
     import fcntl
-except ImportError:                                      # Windows: each process checks on its own
+except ImportError:  # Windows: each process checks on its own
     fcntl = None
 
 # copied from desktop flacmn's spectral.py (V3) / checkmn's thresholds.py: change them there first
@@ -38,12 +38,16 @@ CUTOFF_AGREEMENT_HZ = 700.0
 MIN_WINDOW_SECONDS = 4.0
 MIN_LEVEL_DBFS = -70.0
 WINDOW_SECONDS = 12.0
-PADDED_ZERO_FRACTION = 0.95      # this share of non-zero samples with the low 8 of 24 bits zero: 16-bit audio
-VERSION = 2       # 2: a hi-res file made from a CD caught up to 0.6 of Nyquist (desktop flacmn, 2026-11-04)
-NICE = ["nice", "-n", "10"] if shutil.which("nice") else []     # the music playing comes first
+PADDED_ZERO_FRACTION = 0.95  # this share of non-zero samples with the low 8 of 24 bits zero: 16-bit audio
+VERSION = 2  # 2: a hi-res file made from a CD caught up to 0.6 of Nyquist (desktop flacmn)
+NICE = ["nice", "-n", "10"] if shutil.which("nice") else []  # the music playing comes first
 
-DETAIL = {"lossless": "Full spectrum", "lossy_source": "Made from an MP3", "upsampled": "Upscaled",
-          "padded": "Upscaled from 16-bit"}
+DETAIL = {
+    "lossless": "Full spectrum",
+    "lossy_source": "Made from an MP3",
+    "upsampled": "Upscaled",
+    "padded": "Upscaled from 16-bit",
+}
 
 
 def welch_db(x: np.ndarray, fs: int) -> tuple:
@@ -53,10 +57,10 @@ def welch_db(x: np.ndarray, fs: int) -> tuple:
     n = 1 + (len(x) - NPERSEG) // step
     acc = np.zeros(NPERSEG // 2 + 1)
     for k in range(n):
-        seg = x[k * step:k * step + NPERSEG]
+        seg = x[k * step : k * step + NPERSEG]
         seg = (seg - seg.mean()) * win
         acc += np.abs(np.fft.rfft(seg)) ** 2
-    p = acc / max(n, 1) / (fs * (win ** 2).sum())
+    p = acc / max(n, 1) / (fs * (win**2).sum())
     p[1:-1] *= 2
     return np.fft.rfftfreq(NPERSEG, 1 / fs), 10 * np.log10(p + 1e-24)
 
@@ -79,7 +83,7 @@ def step_detect(x: np.ndarray, fs: int) -> tuple:
 
 def flag_window(x: np.ndarray, fs: int) -> tuple:
     """(flag, cutoff): clean, suspect, lossy, upsampled or unusable, as V3 calls one window."""
-    x = x[int(0.5 * fs):]
+    x = x[int(0.5 * fs) :]
     level = 20 * np.log10(float(np.sqrt(np.mean(np.square(x, dtype=np.float64)))) + 1e-12) if len(x) else -120.0
     if len(x) / fs < MIN_WINDOW_SECONDS or level < MIN_LEVEL_DBFS:
         return "unusable", 0.0
@@ -103,41 +107,83 @@ def classify(windows: list, bits: list, hires: bool) -> dict:
         return {}
     lossy = [c for f, c in usable if f == "lossy"]
     if len(lossy) >= 2 and max(lossy) - min(lossy) <= CUTOFF_AGREEMENT_HZ:
-        cut = float(np.mean(lossy))          # kept, as for upsampled: "Made from an MP3: sound stops at 16.7 kHz"
-        return {"verdict": "lossy_source", "hires": hires, "cutoff_hz": round(cut),
-                "detail": f"Made from an MP3: sound stops at {cut / 1000:.1f} kHz"}
+        cut = float(np.mean(lossy))  # kept, as for upsampled: "Made from an MP3: sound stops at 16.7 kHz"
+        return {
+            "verdict": "lossy_source",
+            "hires": hires,
+            "cutoff_hz": round(cut),
+            "detail": f"Made from an MP3: sound stops at {cut / 1000:.1f} kHz",
+        }
     ups = [c for f, c in usable if f == "upsampled"]
     if len(ups) >= 2:
         # where the sound stops, kept and sent on with the verdict: under 26.8 kHz (a CD measures about 25.6 here, a 48
-        # kHz source about 28) it was a CD, above it a lower resolution than the files say (desktop's line; F6, 2026-11-30)
+        # kHz source about 28) it was a CD, above it a lower resolution than the files say (desktop's line)
         cut = float(np.mean(ups))
-        return {"verdict": "upsampled", "hires": hires, "cutoff_hz": round(cut),
-                "detail": "Upscaled from a CD" if cut < 26_800
-                else f"Upscaled from a lower resolution: sound stops at {cut / 1000:.1f} kHz"}
+        return {
+            "verdict": "upsampled",
+            "hires": hires,
+            "cutoff_hz": round(cut),
+            "detail": "Upscaled from a CD"
+            if cut < 26_800
+            else f"Upscaled from a lower resolution: sound stops at {cut / 1000:.1f} kHz",
+        }
     if any(f == "suspect" for f, _ in usable):
         return {}
     if bits and all(bits):
         return {"verdict": "padded", "hires": hires, "detail": "Upscaled from 16-bit"}
-    return {"verdict": "lossless", "hires": hires,
-            "detail": "Full spectrum"}
+    return {"verdict": "lossless", "hires": hires, "detail": "Full spectrum"}
 
 
 def decode(path: str, start: float, seconds: float = WINDOW_SECONDS) -> tuple | None:
     """(mono float samples, sample rate, the stereo samples as 32-bit ints) of `seconds` from `start`, or None."""
     try:
-        probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
-                                "stream=sample_rate,channels", "-of", "csv=p=0", path],
-                               capture_output=True, text=True, timeout=30)
+        probe = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=sample_rate,channels",
+                "-of",
+                "csv=p=0",
+                path,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         rate, channels = (int(v) for v in probe.stdout.strip().split(",")[:2])
-        raw = subprocess.run(NICE + ["ffmpeg", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{seconds:.2f}", "-i", path,
-                              "-map", "0:a:0", "-f", "s32le", "-acodec", "pcm_s32le", "-"],
-                             capture_output=True, timeout=120).stdout
+        raw = subprocess.run(
+            NICE
+            + [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-ss",
+                f"{start:.2f}",
+                "-t",
+                f"{seconds:.2f}",
+                "-i",
+                path,
+                "-map",
+                "0:a:0",
+                "-f",
+                "s32le",
+                "-acodec",
+                "pcm_s32le",
+                "-",
+            ],
+            capture_output=True,
+            timeout=120,
+        ).stdout
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
-    ints = np.frombuffer(raw[:len(raw) // (4 * channels) * 4 * channels], dtype="<i4").reshape(-1, channels)
+    ints = np.frombuffer(raw[: len(raw) // (4 * channels) * 4 * channels], dtype="<i4").reshape(-1, channels)
     if not len(ints):
         return None
-    mono = ints.astype(np.float64).mean(axis=1) / 2 ** 31
+    mono = ints.astype(np.float64).mean(axis=1) / 2**31
     return mono, rate, ints
 
 
@@ -176,7 +222,7 @@ class Verifier:
 
     def __init__(self, cache_path: str | None):
         self.path = cache_path
-        self.known: dict = {}                       # album dir -> {"sig", "verdict"}
+        self.known: dict = {}  # album dir -> {"sig", "verdict"}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         if cache_path:
@@ -213,8 +259,8 @@ class Verifier:
                 if stop.is_set():
                     return
                 a = lib.albums[i]
-                with self._turn():                  # the other process (the phone server or the screen) checks the
-                    self._reload()                  # same albums in the same order: one at a time, each album once
+                with self._turn():  # the other process (the phone server or the screen) checks the
+                    self._reload()  # same albums in the same order: one at a time, each album once
                     k = self.known.get(a.dir)
                     if k and k.get("sig") == sigs.get(a.dir):
                         a.verdict = k["verdict"]
@@ -260,7 +306,7 @@ class Verifier:
     def _save(self) -> None:
         if not self.path:
             return
-        tmp = f"{self.path}.{os.getpid()}.tmp"            # the other process writes it too
+        tmp = f"{self.path}.{os.getpid()}.tmp"  # the other process writes it too
         try:
             with open(tmp, "w") as f:
                 json.dump({"version": VERSION, "albums": self.known}, f)

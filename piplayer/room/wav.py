@@ -1,4 +1,5 @@
 """WAV files in and out (the stdlib `wave` module): integer PCM, 16, 24 or 32 bits."""
+
 from __future__ import annotations
 
 import io
@@ -29,7 +30,7 @@ def read(data: bytes) -> tuple[int, np.ndarray]:
         x = np.frombuffer(raw, "<i4").astype(np.float64) / 2147483648.0
     else:
         raise WavError(f"{width * 8}-bit WAV is not supported; send 16- or 24-bit PCM")
-    return rate, x[:len(x) // ch * ch].reshape(-1, ch)
+    return rate, x[: len(x) // ch * ch].reshape(-1, ch)
 
 
 def read_mono(data: bytes, rate: int) -> np.ndarray:

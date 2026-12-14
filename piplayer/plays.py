@@ -1,4 +1,4 @@
-"""Plays on the deck, for Most listened (owner, 2026-11-03, desktop flacmn and the phone: Albums opens on the most
+"""Plays on the deck, for Most listened (as desktop flacmn and the phone: Albums opens on the most
 listened album, Artists on the most listened artist, and Home is washed in the album playing or else the most played).
 
 A song counts as played after 30 s of listening, or half its length if it's shorter, as on the phone
@@ -6,6 +6,7 @@ A song counts as played after 30 s of listening, or half its length if it's shor
 listening. Kept in plays.json beside the library's cache: each play is the song's path in the music folder and when
 (seconds since 1970), the newest 5000.
 """
+
 from __future__ import annotations
 
 import json
@@ -47,7 +48,7 @@ class Plays:
                         json.dump({"version": 1, "plays": self.plays}, f)
                     os.replace(tmp, self.path)
                 except OSError:
-                    pass                                    # a read-only card: the plays still count until a restart
+                    pass  # a read-only card: the plays still count until a restart
 
     def listen(self, path: str | None, pos: float, dur: float, playing: bool) -> bool:
         """Called every frame with the song playing (its path, how far in, its length): True when it has just counted.
@@ -78,7 +79,11 @@ class Plays:
         if m != self._phone[0]:
             try:
                 with open(self.phone) as f:
-                    got = [p for p in json.load(f).get("plays", []) if isinstance(p, dict) and isinstance(p.get("path"), str)]
+                    got = [
+                        p
+                        for p in json.load(f).get("plays", [])
+                        if isinstance(p, dict) and isinstance(p.get("path"), str)
+                    ]
             except (OSError, ValueError, AttributeError):
                 got = []
             self._phone = (m, got)

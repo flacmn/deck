@@ -16,14 +16,14 @@ def add_album(root, artist, title):
 
 def test_new_albums_are_read_without_a_restart(music, tmp_path):
     cache = str(tmp_path / "c.json")
-    Library.scan(str(music), cache)                             # as read at start-up
+    Library.scan(str(music), cache)  # as read at start-up
     w = DriveWatch(str(music), cache, settle=0.01)
-    assert not w.check() and w.take() is None                   # nothing changed: nothing read
+    assert not w.check() and w.take() is None  # nothing changed: nothing read
     add_album(music, "Aphex Twin", "Drukqs")
     assert w.check()
     lib = w.take()
     assert [a.title for a in lib.albums if a.artist == "Aphex Twin"] == ["Drukqs"]
-    assert lib.changed == 1                                     # only the new album was read; the rest from the cache
+    assert lib.changed == 1  # only the new album was read; the rest from the cache
     assert w.take() is None and w.status == ""
 
 
@@ -44,11 +44,11 @@ def test_the_library_is_swapped_and_what_plays_carries_on(music, tmp_path):
     playing = next(i for i, a in enumerate(lib.albums) if a.title == "Pastel Blues")
     player.play_album(playing, 0)
     app.stack = [{"v": "home", "i": 2}, {"v": "albums", "i": 1}]
-    add_album(music, "Aphex Twin", "Drukqs")                    # sorts first: every index moves
+    add_album(music, "Aphex Twin", "Drukqs")  # sorts first: every index moves
     app.reading = "Reading 1 of 3 albums…"
     app.frame(0)
     app.replace_library(Library.scan(str(music), str(tmp_path / "c.json")))
     assert app.player.current_album.title == "Pastel Blues"
-    assert [s["v"] for s in app.stack] == ["home"]              # the albums list changed under it
+    assert [s["v"] for s in app.stack] == ["home"]  # the albums list changed under it
     app.frame(0)
     pygame.quit()

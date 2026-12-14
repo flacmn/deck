@@ -3,6 +3,7 @@
 An album is a folder of audio files. "CD1"/"Disc 2" style subfolders fold into their parent album. FLAC headers are read
 directly (STREAMINFO, Vorbis comments, embedded picture); other formats go through tinytag (MIT), which is optional.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -20,14 +21,18 @@ LOSSLESS_EXT = {"FLAC", "WAV", "AIF", "AIFF", "ALAC"}
 COVER_NAMES = re.compile(r"^(cover|folder|front)\.(jpe?g|png)$", re.I)
 IMAGE_EXT = re.compile(r"\.(jpe?g|png)$", re.I)
 DISC_DIR = re.compile(r"^(cd|disc|disk)\s*[-_ ]?\s*\d+\b", re.I)
-CACHE_VERSION = 8          # 8: `mixed` as desktop's, lossless and lossy songs together (one full read on first start)
+CACHE_VERSION = 8  # 8: `mixed` as desktop's, lossless and lossy songs together (one full read on first start)
 #                          7: each song's disc (the album page's "Disc 2")
 #                          6: the album's colour picked as desktop flacmn and the phone pick it; a disc folder's cover
-YEAR_SUFFIX = re.compile(r"\s*[(\[]((?:19|20)\d\d)[)\]]\s*$")      # "Kind of Blue (1959)", as desktop flacmn reads it
+YEAR_SUFFIX = re.compile(r"\s*[(\[]((?:19|20)\d\d)[)\]]\s*$")  # "Kind of Blue (1959)", as desktop flacmn reads it
 # folders never read for music, as desktop flacmn skips them (library_index.skip_dir): macOS packages, and Apple Music's
 # drop folder (it empties itself)
 BUNDLES = (".musiclibrary", ".photoslibrary", ".tvlibrary", ".app", ".bundle", ".itlp", ".band", ".logicx")
-SKIP_DIRS = {"automatically add to music.localized", "automatically add to itunes", "automatically add to itunes.localized"}
+SKIP_DIRS = {
+    "automatically add to music.localized",
+    "automatically add to itunes",
+    "automatically add to itunes.localized",
+}
 # Albums sent to the deck (received_dir, docs/receive-albums.md) are read beside music_dir's. Their folders and track
 # paths start with this, so they can't be taken for one of music_dir's; Library.full() finds the real file.
 RECEIVED = "@received"
@@ -50,26 +55,26 @@ def skip_dir(name: str) -> bool:
 
 @dataclass
 class Track:
-    path: str            # relative to the music root, with forward slashes: also the MPD URI
+    path: str  # relative to the music root, with forward slashes: also the MPD URI
     title: str
     dur: float
-    disc: int = 0        # its disc in a box set (DISCNUMBER, or a "CD2" folder); 0 when unknown
+    disc: int = 0  # its disc in a box set (DISCNUMBER, or a "CD2" folder); 0 when unknown
 
 
 @dataclass
 class Album:
-    dir: str             # relative to the music root
+    dir: str  # relative to the music root
     artist: str
     title: str
     year: str
-    quality: str         # "lossless" (up to 16 bit, 48 kHz), "hires" (lossless above that) or "lossy"
-    fmt: str             # e.g. "FLAC 16/44.1"
-    rate: str            # e.g. "~900 kbps"
-    colour: str          # "#rrggbb", from the cover (as desktop flacmn and the phone pick it); "" without one
-    size: int            # bytes of audio
-    cover: list | None = None    # ["file", relpath] or ["flac", relpath, offset, length] or ["tag", relpath]
+    quality: str  # "lossless" (up to 16 bit, 48 kHz), "hires" (lossless above that) or "lossy"
+    fmt: str  # e.g. "FLAC 16/44.1"
+    rate: str  # e.g. "~900 kbps"
+    colour: str  # "#rrggbb", from the cover (as desktop flacmn and the phone pick it); "" without one
+    size: int  # bytes of audio
+    cover: list | None = None  # ["file", relpath] or ["flac", relpath, offset, length] or ["tag", relpath]
     tracks: list[Track] = field(default_factory=list)
-    origin: dict = field(default_factory=dict)   # where it came from, when known: {"source": "cd", "label": "CD", ...}
+    origin: dict = field(default_factory=dict)  # where it came from, when known: {"source": "cd", "label": "CD", ...}
     verdict: dict = field(default_factory=dict)  # what verify.py found: {"verdict": "lossless", "hires": True, ...}
     mixed: bool = False  # lossless and lossy songs together (desktop's `mixed`); 16 and 24 bit FLAC aren't
 
@@ -79,6 +84,7 @@ class Album:
 
 
 # ---- FLAC headers
+
 
 def read_flac(path: str) -> dict | None:
     """STREAMINFO, Vorbis comments and the front-cover picture's location, from a FLAC file's metadata blocks."""
@@ -92,25 +98,25 @@ def read_flac(path: str) -> dict | None:
                 break
             last, typ, ln = h[0] & 0x80, h[0] & 0x7F, int.from_bytes(h[1:4], "big")
             start = f.tell()
-            if typ == 0:                                        # STREAMINFO: rate, channels, bits, total samples
+            if typ == 0:  # STREAMINFO: rate, channels, bits, total samples
                 b = f.read(ln)
                 sr = (b[10] << 12) | (b[11] << 4) | (b[12] >> 4)
                 bps = (((b[12] & 1) << 4) | (b[13] >> 4)) + 1
                 total = ((b[13] & 15) << 32) | int.from_bytes(b[14:18], "big")
                 info = {"sr": sr, "bps": bps, "dur": total / sr if sr else 0.0}
-            elif typ == 4:                                      # VORBIS_COMMENT: KEY=value, little-endian lengths
+            elif typ == 4:  # VORBIS_COMMENT: KEY=value, little-endian lengths
                 b = f.read(ln)
                 p = 4 + int.from_bytes(b[0:4], "little")
-                n = int.from_bytes(b[p:p + 4], "little")
+                n = int.from_bytes(b[p : p + 4], "little")
                 p += 4
                 for _ in range(n):
-                    l = int.from_bytes(b[p:p + 4], "little")
-                    kv = b[p + 4:p + 4 + l].decode("utf-8", "replace")
+                    l = int.from_bytes(b[p : p + 4], "little")
+                    kv = b[p + 4 : p + 4 + l].decode("utf-8", "replace")
                     p += 4 + l
                     k, sep, v = kv.partition("=")
                     if sep and v.strip() and k.upper() not in tags:
                         tags[k.upper()] = v.strip()
-            elif typ == 6:                                      # PICTURE: keep where its data is, not the data
+            elif typ == 6:  # PICTURE: keep where its data is, not the data
                 ptype = int.from_bytes(f.read(4), "big")
                 ml = int.from_bytes(f.read(4), "big")
                 f.seek(ml, 1)
@@ -134,15 +140,30 @@ def _tinytag(path: str) -> dict | None:
         t = TinyTag.get(path)
     except Exception:
         return None
-    tags = {k: str(v).strip() for k, v in {
-        "ALBUMARTIST": t.albumartist, "ARTIST": t.artist, "ALBUM": t.album, "TITLE": t.title,
-        "DATE": t.year, "TRACKNUMBER": t.track, "DISCNUMBER": t.disc}.items() if v}
-    info = {"sr": t.samplerate or 0, "bps": getattr(t, "bitdepth", None) or 0, "dur": t.duration or 0.0,
-            "kbps": t.bitrate or 0}
+    tags = {
+        k: str(v).strip()
+        for k, v in {
+            "ALBUMARTIST": t.albumartist,
+            "ARTIST": t.artist,
+            "ALBUM": t.album,
+            "TITLE": t.title,
+            "DATE": t.year,
+            "TRACKNUMBER": t.track,
+            "DISCNUMBER": t.disc,
+        }.items()
+        if v
+    }
+    info = {
+        "sr": t.samplerate or 0,
+        "bps": getattr(t, "bitdepth", None) or 0,
+        "dur": t.duration or 0.0,
+        "kbps": t.bitrate or 0,
+    }
     return {"info": info, "tags": tags, "pic": None}
 
 
 # ---- helpers
+
 
 def natural(s: str):
     return [int(x) if x.isdigit() else x.lower() for x in re.split(r"(\d+)", s)]
@@ -183,9 +204,10 @@ def cover_colour(data_or_path) -> str | None:
     try:
         import numpy as np
         import pygame
+
         src = io.BytesIO(data_or_path) if isinstance(data_or_path, (bytes, bytearray)) else data_or_path
         img = pygame.image.load(src)
-        if img.get_bitsize() < 24:                      # palette or grey images: smoothscale needs 24 or 32 bits
+        if img.get_bitsize() < 24:  # palette or grey images: smoothscale needs 24 or 32 bits
             full = pygame.Surface(img.get_size(), depth=24)
             full.blit(img, (0, 0))
             img = full
@@ -201,6 +223,7 @@ def pixels_colour(px) -> str:
     import colorsys
 
     import numpy as np
+
     key = (px[:, 0] >> 5) * 64 + (px[:, 1] >> 5) * 8 + (px[:, 2] >> 5)
     n = np.bincount(key, minlength=512)
     sums = [np.bincount(key, weights=px[:, c], minlength=512) for c in range(3)]
@@ -241,6 +264,7 @@ def load_cover_bytes(root, cover: list | None) -> bytes | None:
                 return f.read(cover[3])
         if kind == "tag":
             from tinytag import TinyTag
+
             t = TinyTag.get(path, image=True)
             img = t.images.front_cover or t.images.any
             return img.data if img else None
@@ -252,7 +276,7 @@ def load_cover_bytes(root, cover: list | None) -> bytes | None:
 # ---- scanning
 
 SCAN_EXT = re.compile(r"\.(jpe?g|png|webp|bmp|tiff?)$", re.I)
-SPINE_KEYS = ("spine", "spine_src", "spine_bg")      # in caches written while the deck had a CD stack (until 2026-11-30)
+SPINE_KEYS = ("spine", "spine_src", "spine_bg")  # only in caches written by older versions; dropped on read
 
 
 def _scans(adir: str) -> list[str]:
@@ -262,22 +286,28 @@ def _scans(adir: str) -> list[str]:
     base = adir.rstrip(os.sep).count(os.sep)
     for dirpath, dirnames, filenames in os.walk(adir):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")] if dirpath.count(os.sep) - base < 2 else []
-        out += [os.path.join(dirpath, f) for f in sorted(filenames, key=natural)
-                if SCAN_EXT.search(f) and not f.startswith(".")]
+        out += [
+            os.path.join(dirpath, f)
+            for f in sorted(filenames, key=natural)
+            if SCAN_EXT.search(f) and not f.startswith(".")
+        ]
     return out
 
 
 def _album_dirs(root: str) -> dict[str, list[str]]:
     """Album folder -> its audio files (absolute paths). Disc subfolders join their parent, and a disc folder in the
     root is an album of its own. Songs loose in the root of a library of album folders aren't an album (desktop leaves
-    them out of Albums too, as songs to sort in its Health check; final UX pass, 2026-11-30); in a root with no album
+    them out of Albums too, as songs to sort in its Health check); in a root with no album
     folders (music_dir set to one album, a stick of loose songs) they're the only music there, so they're kept."""
     found: dict[str, list[str]] = {}
     top, loose = os.path.normpath(root), []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted((d for d in dirnames if not skip_dir(d)), key=natural)
-        files = [os.path.join(dirpath, f) for f in filenames
-                 if not f.startswith(".") and os.path.splitext(f)[1].lower() in AUDIO_EXT]
+        files = [
+            os.path.join(dirpath, f)
+            for f in filenames
+            if not f.startswith(".") and os.path.splitext(f)[1].lower() in AUDIO_EXT
+        ]
         if not files:
             continue
         if os.path.normpath(dirpath) == top:
@@ -295,7 +325,7 @@ def _signature(files: list[str], adir: str = "") -> str:
     h = hashlib.sha1()
     for p in sorted(files) + (_scans(adir) if adir else []):
         st = os.stat(p)
-        h.update(f"{p}\0{st.st_size}\0{int(st.st_mtime)}\n".encode("utf-8", "surrogateescape"))   # any name
+        h.update(f"{p}\0{st.st_size}\0{int(st.st_mtime)}\n".encode("utf-8", "surrogateescape"))  # any name
     return h.hexdigest()
 
 
@@ -311,9 +341,14 @@ def _read_album(root: str, adir: str, files: list[str], prefix: str = "") -> Alb
     for p in files:
         m = read_flac(p) if p.lower().endswith(".flac") else None
         metas.append(m or _tinytag(p) or {"info": None, "tags": {}, "pic": None})
-    order = sorted(range(len(files)), key=lambda i: (
-        _num(metas[i]["tags"].get("DISCNUMBER")) or _disc_from_path(files[i], adir),
-        _num(metas[i]["tags"].get("TRACKNUMBER")) or 0, natural(os.path.basename(files[i]))))
+    order = sorted(
+        range(len(files)),
+        key=lambda i: (
+            _num(metas[i]["tags"].get("DISCNUMBER")) or _disc_from_path(files[i], adir),
+            _num(metas[i]["tags"].get("TRACKNUMBER")) or 0,
+            natural(os.path.basename(files[i])),
+        ),
+    )
     files = [files[i] for i in order]
     metas = [metas[i] for i in order]
 
@@ -321,7 +356,7 @@ def _read_album(root: str, adir: str, files: list[str], prefix: str = "") -> Alb
     tg = next((m["tags"] for m in metas if m["tags"].get("ALBUM")), m0["tags"])
     info = m0["info"]
     ext = os.path.splitext(files[0])[1][1:].upper()
-    kinds = {_lossless(p, m["info"]) for p, m in zip(files, metas)}       # mixed: both
+    kinds = {_lossless(p, m["info"]) for p, m in zip(files, metas)}  # mixed: both
     size = sum(os.path.getsize(p) for p in files)
     total = sum((m["info"] or {}).get("dur", 0) for m in metas)
     lossless = _lossless(files[0], info)
@@ -331,7 +366,7 @@ def _read_album(root: str, adir: str, files: list[str], prefix: str = "") -> Alb
         q = "hires"
     else:
         q = "lossless"
-    if ext == "M4A":                                    # an M4A is ALAC or AAC, as desktop names it
+    if ext == "M4A":  # an M4A is ALAC or AAC, as desktop names it
         ext = "ALAC" if lossless else "AAC"
     if info and info.get("sr") and info.get("bps") and lossless:
         fmt = f"{ext} {info['bps']}/{info['sr'] / 1000:g}"
@@ -343,12 +378,16 @@ def _read_album(root: str, adir: str, files: list[str], prefix: str = "") -> Alb
 
     cover = None
     names = sorted(os.listdir(adir), key=natural)
-    named = [n for n in names if COVER_NAMES.match(n)] or [n for n in names if IMAGE_EXT.search(n) and not n.startswith(".")]
-    if not named:                                       # a cover in the first disc's folder is the album's
+    named = [n for n in names if COVER_NAMES.match(n)] or [
+        n for n in names if IMAGE_EXT.search(n) and not n.startswith(".")
+    ]
+    if not named:  # a cover in the first disc's folder is the album's
         disc = next((n for n in names if DISC_DIR.match(n) and os.path.isdir(os.path.join(adir, n))), None)
         if disc:
             inner = sorted(os.listdir(os.path.join(adir, disc)), key=natural)
-            inner = [n for n in inner if COVER_NAMES.match(n)] or [n for n in inner if IMAGE_EXT.search(n) and not n.startswith(".")]
+            inner = [n for n in inner if COVER_NAMES.match(n)] or [
+                n for n in inner if IMAGE_EXT.search(n) and not n.startswith(".")
+            ]
             named = [os.path.join(disc, inner[0])] if inner else []
     if named:
         cover = ["file", _rel(os.path.join(adir, named[0]), root)]
@@ -367,12 +406,28 @@ def _read_album(root: str, adir: str, files: list[str], prefix: str = "") -> Alb
     if cover:
         cover = [cover[0], _join(prefix, cover[1]), *cover[2:]]
     return Album(
-        dir=_join(prefix, _rel(adir, root)), artist=artist, title=title, year=(tg.get("DATE") or tg.get("YEAR") or "")[:4] or (year_m.group(1) if year_m else ""),
-        quality=q, fmt=fmt, rate=rate, colour=colour, size=size, cover=cover,
-        origin=origin(adir, fmt), mixed=len(kinds) > 1,
-        tracks=[Track(_join(prefix, _rel(p, root)), m["tags"].get("TITLE") or _clean_name(os.path.basename(p)),
-                      (m["info"] or {}).get("dur", 0.0),
-                      _num(m["tags"].get("DISCNUMBER")) or _disc_from_path(p, adir)) for p, m in zip(files, metas)])
+        dir=_join(prefix, _rel(adir, root)),
+        artist=artist,
+        title=title,
+        year=(tg.get("DATE") or tg.get("YEAR") or "")[:4] or (year_m.group(1) if year_m else ""),
+        quality=q,
+        fmt=fmt,
+        rate=rate,
+        colour=colour,
+        size=size,
+        cover=cover,
+        origin=origin(adir, fmt),
+        mixed=len(kinds) > 1,
+        tracks=[
+            Track(
+                _join(prefix, _rel(p, root)),
+                m["tags"].get("TITLE") or _clean_name(os.path.basename(p)),
+                (m["info"] or {}).get("dur", 0.0),
+                _num(m["tags"].get("DISCNUMBER")) or _disc_from_path(p, adir),
+            )
+            for p, m in zip(files, metas)
+        ],
+    )
 
 
 SOURCES = {"cd": "CD", "vinyl": "Vinyl", "tape": "Tape", "minidisc": "MiniDisc"}
@@ -394,21 +449,25 @@ def origin(adir: str, fmt: str) -> dict:
         with open(os.path.join(adir, "transfer.json")) as f:
             d = json.load(f)
         if d.get("source") in SOURCES:
-            return {"source": d["source"], "label": SOURCES[d["source"]], "how": "recorded with flacmn",
-                    "date": str(d.get("created") or "")[:10]}
+            return {
+                "source": d["source"],
+                "label": SOURCES[d["source"]],
+                "how": "recorded with flacmn",
+                "date": str(d.get("created") or "")[:10],
+            }
     except (OSError, ValueError, AttributeError):
         pass
     return {}
 
 
 def shown(a: Album) -> tuple:
-    """(the dot's colour key, the quality word, a note) for an album, in the words of every flacmn app (owner,
-    2026-11-30): **Hi-res · Lossless · Compressed**, honest by the check. Hi-res found upsampled or padded says
+    """(the dot's colour key, the quality word, a note) for an album, in the words of every flacmn app:
+    **Hi-res · Lossless · Compressed**, honest by the check. Hi-res found upsampled or padded says
     Lossless; a lossless file made from a lossy one says Compressed. The note says where it came from (CD, Vinyl...)
-    and what the check found, in the words every flacmn app shares (owner, 2026-12-01): "Made from an MP3: sound stops
+    and what the check found, in the words every flacmn app shares: "Made from an MP3: sound stops
     at 16.7 kHz", "Upscaled from a CD", "Upscaled from a lower resolution: sound stops at 28.0 kHz", "Upscaled from
-    16-bit"; nothing for real hi-res. An album mixing
-    lossless and lossy songs says Mixed (grey dot), "lossless and compressed songs", as desktop's qualityOf/qualityWord."""
+    16-bit"; nothing for real hi-res. An album mixing lossless and lossy songs says Mixed (grey dot), "lossless and
+    compressed songs", as desktop's qualityOf/qualityWord."""
     v = (a.verdict or {}).get("verdict", "")
     source = (a.origin or {}).get("label", "")
     if a.mixed:
@@ -416,21 +475,23 @@ def shown(a: Album) -> tuple:
     if a.quality == "lossy":
         return "lossy", "Compressed", source
     cut = (a.verdict or {}).get("cutoff_hz") or 0
-    if v == "lossy_source":                  # verify.json entries from before 2026-12-01 have no cut-off
+    if v == "lossy_source":  # older verify.json entries have no cut-off
         made = f"Made from an MP3: sound stops at {cut / 1000:.1f} kHz" if cut else "Made from an MP3"
         return "lossy", "Compressed", " · ".join(t for t in (source, made) if t)
-    # a CD measures about 25.6 kHz here (a 48 kHz source about 28): under 26.8 kHz it was a CD, as desktop (F6, 2026-11-30)
-    upscaled = ("Upscaled from a CD" if not cut or cut < 26_800
-                else f"Upscaled from a lower resolution: sound stops at {cut / 1000:.1f} kHz")
+    # a CD measures about 25.6 kHz here (a 48 kHz source about 28): under 26.8 kHz it was a CD, as desktop
+    upscaled = (
+        "Upscaled from a CD"
+        if not cut or cut < 26_800
+        else f"Upscaled from a lower resolution: sound stops at {cut / 1000:.1f} kHz"
+    )
     check = {"upsampled": upscaled, "padded": "Upscaled from 16-bit"}.get(v, "")
     q = "lossless" if a.quality == "hires" and v in ("upsampled", "padded") else a.quality
     return q, "Hi-res" if q == "hires" else "Lossless", " · ".join(t for t in (source, check) if t)
 
 
 def card_foot(a: Album) -> tuple:
-    """(dot key, word) for an album card's foot: the quality word alone, honest by the check (owner, 2026-11-30:
-    "does the FLAC designation really indicate anything to the user?"); an album mixing lossless and lossy songs
-    says Mixed. The format and what the check found are on the album's page."""
+    """(dot key, word) for an album card's foot: the quality word alone, honest by the check; an album mixing
+    lossless and lossy songs says Mixed. The format and what the check found are on the album's page."""
     q, word, _ = shown(a)
     return q, word
 
@@ -459,7 +520,7 @@ def _copies(music: list[Album], received: list[Album]) -> set[int]:
     out = set()
     for i, a in enumerate(received):
         have = years.get((_fold(a.artist), _fold(a.title)))
-        if a.dir[len(RECEIVED) + 1:] in dirs or (have is not None and (not a.year or "" in have or a.year in have)):
+        if a.dir[len(RECEIVED) + 1 :] in dirs or (have is not None and (not a.year or "" in have or a.year in have)):
             out.add(i)
     return out
 
@@ -467,21 +528,21 @@ def _copies(music: list[Album], received: list[Album]) -> set[int]:
 class Library:
     def __init__(self, root: str, albums: list[Album], changed: int = 0, received: str | None = None):
         self.root = root
-        self.received = received     # received_dir: albums sent to the deck (their paths start with RECEIVED)
+        self.received = received  # received_dir: albums sent to the deck (their paths start with RECEIVED)
         self.albums = sorted(albums, key=sort_key)
-        self.changed = changed       # albums added or re-read on the last scan
+        self.changed = changed  # albums added or re-read on the last scan
         self.by_uri = {t.path: (ai, ti) for ai, a in enumerate(self.albums) for ti, t in enumerate(a.tracks)}
-        self.sigs: dict = {}         # album dir -> its files' signature, from the scan (verify.py keys on it)
+        self.sigs: dict = {}  # album dir -> its files' signature, from the scan (verify.py keys on it)
         self.cache_path: str | None = None
 
     def full(self, rel: str) -> str:
         """The real path of a track, cover or album folder, in music_dir or received_dir."""
         if self.received and is_received(rel):
-            return os.path.join(self.received, rel[len(RECEIVED) + 1:])
+            return os.path.join(self.received, rel[len(RECEIVED) + 1 :])
         return os.path.join(self.root, rel)
 
     @classmethod
-    def scan(cls, root: str, cache_path: str | None = None, progress=None, received: str | None = None) -> "Library":
+    def scan(cls, root: str, cache_path: str | None = None, progress=None, received: str | None = None) -> Library:
         """Read music_dir (`root`) and, given, received_dir: a received album already in music_dir is left out."""
         cache = {}
         if cache_path and os.path.exists(cache_path):
@@ -492,7 +553,7 @@ class Library:
                     cache = c["albums"]
             except (OSError, ValueError, KeyError):
                 cache = {}
-        jobs = []                    # (prefix, the folder it's under, album folder, its audio files)
+        jobs = []  # (prefix, the folder it's under, album folder, its audio files)
         for prefix, src in [("", root)] + ([(RECEIVED, received)] if received else []):
             if os.path.isdir(src):
                 jobs += [(prefix, src, adir, files) for adir, files in sorted(_album_dirs(src).items())]
@@ -502,22 +563,22 @@ class Library:
             hit = cache.get(rel)
             if hit and hit["sig"] == sig:
                 d = {k: v for k, v in hit["album"].items() if k not in SPINE_KEYS}
-                if d.get("quality") == "cd":                    # caches from before "cd" became "lossless"
+                if d.get("quality") == "cd":  # caches from before "cd" became "lossless"
                     d["quality"] = "lossless"
                 a = Album(**{**d, "tracks": [Track(**t) for t in d["tracks"]]})
             else:
                 a = _read_album(src, adir, files, prefix)
                 changed += 1
             (got if prefix else music).append(a)
-            out[rel] = {"sig": sig, "album": {**asdict(a), "verdict": {}}}   # verdicts live in verify.json
+            out[rel] = {"sig": sig, "album": {**asdict(a), "verdict": {}}}  # verdicts live in verify.json
             if progress:
                 progress(n + 1, len(jobs))
-        if not os.path.isdir(root):                     # the drive is out: keep what was read of it for its return
+        if not os.path.isdir(root):  # the drive is out: keep what was read of it for its return
             out.update({k: v for k, v in cache.items() if not is_received(k) and k not in out})
         if cache_path:
             os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-            tmp = f"{cache_path}.{os.getpid()}.{threading.get_ident()}.tmp"   # the screen and the phone server
-            with open(tmp, "w") as f:                                           # both write it
+            tmp = f"{cache_path}.{os.getpid()}.{threading.get_ident()}.tmp"  # the screen and the phone server
+            with open(tmp, "w") as f:  # both write it
                 json.dump({"version": CACHE_VERSION, "root": root, "scanned": time.time(), "albums": out}, f)
             os.replace(tmp, cache_path)
         copies = _copies(music, got)
@@ -533,8 +594,12 @@ class Library:
         for a in self.albums:
             q[a.quality] = q.get(a.quality, 0) + 1
             fm[a.fmt] = fm.get(a.fmt, 0) + 1
-        return {"total": len(self.albums), "quality": q, "formats": sorted(fm.items(), key=lambda kv: -kv[1]),
-                "size": sum(a.size for a in self.albums)}
+        return {
+            "total": len(self.albums),
+            "quality": q,
+            "formats": sorted(fm.items(), key=lambda kv: -kv[1]),
+            "size": sum(a.size for a in self.albums),
+        }
 
 
 def human_size(n: float) -> str:

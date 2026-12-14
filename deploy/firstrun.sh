@@ -2,7 +2,7 @@
 # flacmn deck's first start, from an SD card written by flacmn desktop (Set up a deck). docs/sd-card.md has the whole
 # flow. flacmn desktop writes Raspberry Pi OS Lite to the card, then puts three files on its boot partition:
 #   firstrun.sh    this script
-#   flacmn.env     the owner's choices: name, Wi-Fi, model, an SSH key (shell variables, each value single-quoted)
+#   flacmn.env     the user's choices: name, Wi-Fi, model, an SSH key (shell variables, each value single-quoted)
 #   flacmn.tgz     this repo (tools/make_bundle.py)
 # and adds "systemd.run=/boot/firstrun.sh systemd.run_success_action=reboot systemd.unit=kernel-command-line.target"
 # to cmdline.txt, the way Raspberry Pi Imager starts its own firstrun.sh. So this runs once, as root, before the
@@ -124,7 +124,7 @@ if [ -n "$FLACMN_WIFI_SSID" ]; then
     for f in "$ROOT"/var/lib/systemd/rfkill/*:wlan; do [ -e "$f" ] && echo 0 >"$f"; done
 fi
 
-# ---- SSH, only when the owner asked for it from flacmn desktop (signing in with that computer's key only)
+# ---- SSH, only when the user asked for it from flacmn desktop (signing in with that computer's key only)
 if [ -n "$FLACMN_SSH_KEY" ]; then
     say "SSH on"
     mkdir -p "$HOME_DIR/.ssh"

@@ -20,7 +20,7 @@ FLACMN_USER=flacmn FLACMN_MODEL=deck FLACMN_DIR=
 [ -n "$FLACMN_DIR" ] || FLACMN_DIR=/home/$FLACMN_USER/flacmn-pi
 
 case "$FLACMN_MODEL" in
-    # one flacmn deck since 2026-11-16: a Pi 4 with the Raspberry Pi DAC Pro ("pro" from cards written before then)
+    # one flacmn deck: a Pi 4 with the Raspberry Pi DAC Pro ("pro" from cards written by older versions)
     deck|pro)  ARGS="--mpd-conf --audio rpi-dacpro" ;;
     hifiberry) ARGS="--mpd-conf --audio hifiberry" ;;
     jack)      ARGS="--mpd-conf --audio jack" ;;

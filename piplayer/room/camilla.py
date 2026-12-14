@@ -10,6 +10,7 @@ Written by hand (no YAML library on the Pi). Field names follow CamillaDSP's REA
 
 Not yet run against a real CamillaDSP: check it with `camilladsp --check` on the Pi (phase 4) before relying on it.
 """
+
 from __future__ import annotations
 
 import os
@@ -26,9 +27,17 @@ def _num(x: float, places: int) -> str:
     return s if "." in s else s + ".0"
 
 
-def config_yaml(filters, playback: str = "hw:sndrpihifiberry", capture: str = "hw:Loopback,1",
-                samplerate: int = 44100, chunksize: int = 1024, version: int = 3, channels: int = 2,
-                fmt: str | None = None, title: str = "flacmn deck room correction") -> str:
+def config_yaml(
+    filters,
+    playback: str = "hw:sndrpihifiberry",
+    capture: str = "hw:Loopback,1",
+    samplerate: int = 44100,
+    chunksize: int = 1024,
+    version: int = 3,
+    channels: int = 2,
+    fmt: str | None = None,
+    title: str = "flacmn deck room correction",
+) -> str:
     """The config text. `filters` are fit.Peaking (or anything with freq, gain and q)."""
     if version not in FORMATS:
         raise ValueError(f"CamillaDSP version {version} is not one this writer knows (2, 3 or 4)")
@@ -57,8 +66,15 @@ def config_yaml(filters, playback: str = "hw:sndrpihifiberry", capture: str = "h
         for name, p in zip(names, filters):
             if p.gain > 0:
                 raise ValueError("room correction only cuts")
-            out += [f"  {name}:", "    type: Biquad", "    parameters:", "      type: Peaking",
-                    f"      freq: {_num(p.freq, 2)}", f"      gain: {_num(p.gain, 2)}", f"      q: {_num(p.q, 3)}"]
+            out += [
+                f"  {name}:",
+                "    type: Biquad",
+                "    parameters:",
+                "      type: Peaking",
+                f"      freq: {_num(p.freq, 2)}",
+                f"      gain: {_num(p.gain, 2)}",
+                f"      q: {_num(p.q, 3)}",
+            ]
         out.append("pipeline:")
         steps = [[c] for c in range(channels)] if version == 2 else [list(range(channels))]
         for chans in steps:

@@ -1,5 +1,5 @@
 """Room tuning: the player plays sweeps, the phone records them at the listening seat, and the player works out a few
-cuts for the room's bass peaks and applies them with CamillaDSP. The plan is spcmn/plans/room-tuning.md in the repo.
+cuts for the room's bass peaks and applies them with CamillaDSP.
 
     measure.py   the sweep, deconvolution, smoothing, averaging, the noise check
     fit.py       the cut-only fit (peaking biquads)

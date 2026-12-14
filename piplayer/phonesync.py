@@ -1,5 +1,4 @@
-"""The phone's plays and playlists, kept here so one listening history follows the owner (2026-11-26, the streaming
-review against Navidrome): the same calls the phone already makes to desktop flacmn (the flacmn-mobile repo's
+"""The phone's plays and playlists, kept here so one listening history follows the listener: the same calls the phone already makes to desktop flacmn (the flacmn-mobile repo's
 docs/receive-from-desktop.md, "Keeping the phone in step"), answered for the songs this player streams.
 
 - `POST /phone/plays` {"plays": [{"dir", "path", "at"}]} -> {"added": n}: the phone's plays of songs streamed from
@@ -9,6 +8,7 @@ docs/receive-from-desktop.md, "Keeping the phone in step"), answered for the son
   desktop flacmn merges them (the newer edit wins; a deletion newer than the last change deletes). Every song a
   phone streams from here is here, so there are no songs only one side has to keep in place.
 """
+
 from __future__ import annotations
 
 import json
@@ -80,8 +80,11 @@ class Playlists:
         with self._lock:
             data = _read(self.path)
             mine = {p["id"]: p for p in data.get("playlists", []) if isinstance(p, dict) and p.get("id")}
-            deleted = {k: v for k, v in (data.get("deleted") or {}).items()           # id -> [updated, told since]
-                       if isinstance(v, list) and len(v) == 2}
+            deleted = {
+                k: v
+                for k, v in (data.get("deleted") or {}).items()  # id -> [updated, told since]
+                if isinstance(v, list) and len(v) == 2
+            }
             for t in theirs:
                 if not isinstance(t, dict):
                     continue
@@ -92,20 +95,25 @@ class Playlists:
                         del mine[pid]
                         deleted[pid] = [updated, time.time()]
                     continue
-                tracks = [{"dir": str(s.get("dir", "")), "path": str(s.get("path", ""))}
-                          for s in t.get("tracks") or [] if isinstance(s, dict)]
+                tracks = [
+                    {"dir": str(s.get("dir", "")), "path": str(s.get("path", ""))}
+                    for s in t.get("tracks") or []
+                    if isinstance(s, dict)
+                ]
                 name = str(t.get("name") or "Playlist")[:200]
                 if not pid:
                     pid = secrets.token_hex(4)
                     while pid in mine:
                         pid = secrets.token_hex(4)
                 elif pid in deleted and pid not in mine and updated <= deleted[pid][0]:
-                    continue                                        # deleted here after the phone's last change
+                    continue  # deleted here after the phone's last change
                 elif pid in mine and updated < int(mine[pid].get("updated", 0)):
-                    continue                                        # this side's is newer: it stands
+                    continue  # this side's is newer: it stands
                 mine[pid] = {"id": pid, "name": name, "updated": updated, "tracks": tracks}
             out = sorted(mine.values(), key=lambda p: p["name"].lower())
-            cutoff = time.time() - 90 * 86400                       # deletions are told for 90 days
-            _write(self.path, {"version": 1, "playlists": out,
-                               "deleted": {k: v for k, v in deleted.items() if v[1] > cutoff}})
+            cutoff = time.time() - 90 * 86400  # deletions are told for 90 days
+            _write(
+                self.path,
+                {"version": 1, "playlists": out, "deleted": {k: v for k, v in deleted.items() if v[1] > cutoff}},
+            )
             return out

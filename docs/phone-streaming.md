@@ -207,11 +207,10 @@ The protocol change (`piplayer/phone.py`, `Transcoder.live`, `Live`):
 Tested with pytest (tests/test_phone.py) and a real ffmpeg on a Mac, and the bench on the owner's Pi 4; the phone
 side is flacmn-mobile's stream/faster branch. Not yet deployed to the deck as a service.
 
-## The streaming review against Navidrome (2026-11-26)
+## Streaming from an always-on computer, and other changes (2026-11-26)
 
-owner had tried away from home on the phone ("the streaming works well") and asked to build the review's suggestions,
-and to let streaming come from an always-on computer too, since the deck's software is open for anyone's Pi. This
-reverses 2026-10-30's "streaming only from a deck". Built, with the phone's side in flacmn-mobile:
+Streaming can now come from an always-on computer as well as a deck, since the deck's software is open for anyone's
+Pi. This replaces the 2026-10-30 rule of streaming only from a deck. Built, with the phone's side in flacmn-mobile:
 
 - **flacmn server** (`piplayer/server.py`, [server.md](server.md)): `python -m piplayer.phone --server` (or `kind =
   "server"`): no MPD, no room tuning, the computer's own name, `~/Music` when nothing is set, `kind=server` in the
@@ -222,7 +221,7 @@ reverses 2026-10-30's "streaming only from a deck". Built, with the phone's side
 - **443 first** on the router (`away_public_port`, `Opener.public_port`), then 8781 and up.
 - **Tailscale** (`tailnet_addresses`): `/phone/info`'s `away.tailnet` lists the player's MagicDNS name and IPv4
   Tailscale addresses when `tailscale status --json` answers; the phone tries them after `public` and `ipv6`, on the
-  away port with the pinned certificate. Nothing of spcmn's: the owner's own tailnet.
+  away port with the pinned certificate. It uses the owner's own tailnet; nothing goes through spcmn.
 - **Unpairing** (`Pairings.phones`, `remove`): `GET /phone/phones` -> `{"phones": [{"id", "device", "paired",
   "you"}]}` (id: the first 12 hex of the token's hash, never the token), `DELETE /phone/phones?id=`, and `DELETE
   /phone/pair` (the phone forgetting the player). At home and away, paired phones only. `--phones`, `--unpair`.

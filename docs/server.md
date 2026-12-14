@@ -1,11 +1,10 @@
 # flacmn server: streaming from a computer that stays on
 
 *For anyone with a computer that's always on (a Mac mini, a Linux box, a NAS, a Windows PC). It's the same streaming
-service a flacmn deck runs, without the deck's screen, knobs, DAC or room tuning (owner, 2026-11-26: "allow streaming
-from a user's always on machine").*
+service a flacmn deck runs, without the deck's screen, knobs, DAC or room tuning.*
 
 flacmn on the phone finds it on the home Wi-Fi, pairs once with a 6-digit code, and then streams any album in the
-music folder, at home and away from home, exactly as it streams from a deck. Nothing of ours sits in between.
+music folder, at home and away from home, in the same way as from a deck. No other server is involved.
 
 ## Install
 
@@ -47,7 +46,7 @@ Then make it start by itself:
 
 As on a deck ([away-from-home.md](away-from-home.md)): the server asks the router to open a port for it (UPnP or
 NAT-PMP), on **443** outside when the router allows it, since Wi-Fi at a campus, hotel or office often lets only web
-traffic out, else 8781. The phone pins the server's own certificate when it pairs, so nothing else can pose as it.
+traffic out, else 8781. The phone pins the server's own certificate when it pairs, so no other device can take its place.
 
 Where the router can't be opened (an internet provider that shares your address, two routers), **Tailscale** works:
 install it on the computer and on the phone, signed in to your own account. The server tells the phone its Tailscale
